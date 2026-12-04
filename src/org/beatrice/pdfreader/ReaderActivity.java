@@ -2,191 +2,187 @@ package org.beatrice.pdfreader;
 
 import android.app.Activity;
 import android.content.Intent;
+import android.content.pm.ActivityInfo;
 import android.content.res.Configuration;
-import android.graphics.Bitmap;
 import android.graphics.Color;
-import android.graphics.Matrix;
-import android.graphics.pdf.PdfRenderer;
 import android.net.Uri;
 import android.os.Bundle;
-import android.os.ParcelFileDescriptor;
-import android.view.Gravity;
-import android.widget.*;
+import android.webkit.*;
+import android.widget.Toast;
+import java.io.*;
+import java.util.*;
+import java.util.concurrent.Executors;
+import java.util.concurrent.ExecutorService;
 
 public final class ReaderActivity extends Activity {
+    private static final String HOST = "reader.invalid";
+    private static final String ORIGIN = "https://" + HOST;
     private static final int PICK = 42;
-    private ImageView image;
-    private ScrollView vertical;
-    private HorizontalScrollView horizontal;
-    private TextView label;
-    private Button column, prev, next;
-    private PdfRenderer renderer;
-    private Bitmap bitmap;
-    private Uri uri;
-    private int page, half;
-    private boolean columns;
-    private float zoom = 1;
+    private final ExecutorService worker = Executors.newSingleThreadExecutor();
+    private WebView view;
+    private File papers;
+    private String current;
+    private boolean loading;
 
-    @Override public void onCreate(Bundle state) {
-        super.onCreate(state);
-        LinearLayout root = new LinearLayout(this);
-        root.setOrientation(LinearLayout.VERTICAL);
-        LinearLayout bar = row(root);
-        button(bar, "Открыть PDF", this::pick);
-        column = button(bar, "Колонки: выкл.", () -> {
-            columns = !columns; half = 0; render(true);
+    @Override public void onCreate(Bundle saved) {
+        super.onCreate(saved);
+        getWindow().setStatusBarColor(Color.rgb(22, 30, 45));
+        getWindow().setNavigationBarColor(Color.rgb(22, 30, 45));
+        papers = new File(getFilesDir(), "papers");
+        papers.mkdirs();
+        current = getPreferences(0).getString("document", null);
+        if (current != null && !new File(papers, current).isFile()) current = null;
+        view = new WebView(this);
+        view.setBackgroundColor(Color.rgb(22, 30, 45));
+        view.getSettings().setJavaScriptEnabled(true);
+        view.getSettings().setDomStorageEnabled(true);
+        view.getSettings().setAllowFileAccess(false);
+        view.getSettings().setAllowContentAccess(false);
+        view.getSettings().setSupportZoom(false);
+        view.setWebViewClient(new WebViewClient() {
+            @Override public WebResourceResponse shouldInterceptRequest(WebView v, WebResourceRequest r) { return serve(r); }
+            @Override public boolean shouldOverrideUrlLoading(WebView v, WebResourceRequest r) {
+                Uri u = r.getUrl();
+                if (r.isForMainFrame() && isLocal(u)) action(u.getPath());
+                return true;
+            }
+            @Override public boolean shouldOverrideUrlLoading(WebView v, String url) {
+                Uri u = Uri.parse(url);
+                if (isLocal(u)) action(u.getPath());
+                return true;
+            }
         });
-        button(bar, "−", () -> changeZoom(1 / 1.25f));
-        button(bar, "+", () -> changeZoom(1.25f));
-        vertical = new ScrollView(this);
-        vertical.setBackgroundColor(0xffe1e4e8);
-        horizontal = new HorizontalScrollView(this);
-        image = new ImageView(this);
-        image.setScaleType(ImageView.ScaleType.FIT_XY);
-        horizontal.addView(image, new android.widget.FrameLayout.LayoutParams(1, 1));
-        vertical.addView(horizontal);
-        root.addView(vertical, new LinearLayout.LayoutParams(-1, 0, 1));
-        LinearLayout nav = row(root);
-        prev = button(nav, "‹", () -> step(-1));
-        label = new TextView(this);
-        label.setGravity(Gravity.CENTER);
-        label.setTextSize(16);
-        label.setTextColor(Color.BLACK);
-        nav.addView(label, new LinearLayout.LayoutParams(0, -1, 1));
-        label.setOnClickListener(v -> jump());
-        next = button(nav, "›", () -> step(1));
-        setContentView(root);
-        updateLabel();
-        Uri incoming = getIntent().getData();
-        String recent = getPreferences(0).getString("uri", null);
-        if (incoming != null) open(incoming, true);
-        else if (recent != null) open(Uri.parse(recent), false);
+        setContentView(view);
+        showDocument();
+        if (saved == null && getIntent().getData() != null) importDocument(getIntent().getData());
     }
 
-    private LinearLayout row(LinearLayout root) {
-        LinearLayout line = new LinearLayout(this);
-        line.setGravity(Gravity.CENTER_VERTICAL);
-        root.addView(line, new LinearLayout.LayoutParams(-1, -2));
-        return line;
+    @Override protected void onNewIntent(Intent i) {
+        super.onNewIntent(i);
+        if (i.getData() != null) importDocument(i.getData());
     }
-    private Button button(LinearLayout row, String text, Runnable action) {
-        Button b = new Button(this);
-        b.setText(text); b.setAllCaps(false); b.setMinWidth(0); b.setMinimumWidth(0);
-        int padding = Math.round(8 * getResources().getDisplayMetrics().density);
-        b.setPadding(padding, 0, padding, 0);
-        row.addView(b, new LinearLayout.LayoutParams(0, -2, text.length() > 1 ? 2.4f : 1f));
-        b.setOnClickListener(v -> action.run());
-        return b;
+
+    private void showDocument() {
+        view.loadUrl(ORIGIN + "/web/viewer.html" + (current == null ? "" : "?file=/doc/" + current));
     }
-    private void pick() {
-        Intent i = new Intent(Intent.ACTION_OPEN_DOCUMENT);
-        i.addCategory(Intent.CATEGORY_OPENABLE);
-        i.setType("application/pdf");
-        startActivityForResult(i, PICK);
+
+    private void action(String path) {
+        if ("/action/open".equals(path)) {
+            if (loading) return;
+            Intent i = new Intent(Intent.ACTION_OPEN_DOCUMENT).setType("application/pdf").addCategory(Intent.CATEGORY_OPENABLE);
+            startActivityForResult(i, PICK);
+        } else if ("/action/orientation".equals(path)) {
+            boolean landscape = getResources().getConfiguration().orientation == Configuration.ORIENTATION_LANDSCAPE;
+            setRequestedOrientation(landscape ? ActivityInfo.SCREEN_ORIENTATION_SENSOR_PORTRAIT : ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE);
+        } else if (path != null && path.matches("/action/columns/[1-9][0-9]{0,8}") && current != null) {
+            startActivity(new Intent(this, ColumnActivity.class).putExtra("document", current)
+                .putExtra("page", Integer.parseInt(path.substring(path.lastIndexOf('/') + 1))));
+        }
     }
+
     @Override protected void onActivityResult(int request, int result, Intent data) {
         super.onActivityResult(request, result, data);
-        if (request != PICK || result != RESULT_OK || data == null || data.getData() == null) return;
-        open(data.getData(), true);
+        if (request == PICK && result == RESULT_OK && data != null && data.getData() != null) importDocument(data.getData());
     }
-    private void open(Uri source, boolean notify) {
-        ParcelFileDescriptor fd = null;
+
+    private void importDocument(Uri uri) {
+        if (!"content".equals(uri.getScheme()) || loading) return;
+        loading = true;
+        final String name = UUID.randomUUID().toString() + ".pdf";
+        worker.execute(() -> {
+            File file = new File(papers, name);
+            boolean ok = false;
+            try (InputStream in = getContentResolver().openInputStream(uri); OutputStream out = new FileOutputStream(file)) {
+                if (in == null) throw new IOException();
+                byte[] buffer = new byte[65536];
+                for (int n; (n = in.read(buffer)) != -1;) out.write(buffer, 0, n);
+                ok = file.length() > 0;
+            } catch (Exception e) { ok = false; }
+            final boolean success = ok;
+            if (!success) file.delete();
+            runOnUiThread(() -> {
+                loading = false;
+                if (isDestroyed() || isFinishing()) { file.delete(); return; }
+                if (!success) { Toast.makeText(this, "Не удалось открыть PDF", Toast.LENGTH_LONG).show(); return; }
+                String previous = current;
+                current = name;
+                getPreferences(0).edit().putString("document", name).apply();
+                showDocument();
+                if (previous != null) new File(papers, previous).delete();
+            });
+        });
+    }
+
+    private boolean isLocal(Uri uri) { return "https".equals(uri.getScheme()) && HOST.equals(uri.getHost()) && uri.getPort() == -1; }
+
+    private WebResourceResponse serve(WebResourceRequest request) {
+        Uri url = request.getUrl();
+        String path = url.getPath();
+        if (!isLocal(url) || path == null || path.contains("..") || !"GET".equals(request.getMethod())) return missing();
         try {
-            fd = getContentResolver().openFileDescriptor(source, "r");
-            if (fd == null) throw new java.io.IOException();
-            PdfRenderer opened = new PdfRenderer(fd);
-            fd = null;
-            if (opened.getPageCount() == 0) { opened.close(); throw new java.io.IOException(); }
-            if (renderer != null) renderer.close();
-            renderer = opened;
-            uri = source;
-            android.content.SharedPreferences prefs = getPreferences(0);
-            boolean same = source.toString().equals(prefs.getString("uri", ""));
-            page = same ? Math.max(0, Math.min(opened.getPageCount()-1, prefs.getInt("page", 0))) : 0;
-            columns = same && prefs.getBoolean("columns", false);
-            half = columns && prefs.getInt("half", 0) == 1 ? 1 : 0;
-            zoom = 1;
-            try { getContentResolver().takePersistableUriPermission(source, Intent.FLAG_GRANT_READ_URI_PERMISSION); }
-            catch (SecurityException ignored) { }
-            updateLabel();
-            vertical.post(() -> render(true));
-        } catch (Exception e) {
-            if (fd != null) try { fd.close(); } catch (java.io.IOException ignored) { }
-            if (notify) Toast.makeText(this, "Не удалось открыть PDF. Попробуй локальный файл без пароля.", Toast.LENGTH_LONG).show();
+            if (path.matches("/doc/[a-f0-9-]{36}\\.pdf")) {
+                String range = null;
+                for (Map.Entry<String,String> h : request.getRequestHeaders().entrySet())
+                    if (h.getKey().equalsIgnoreCase("Range")) range = h.getValue();
+                return pdf(new File(papers, path.substring(5)), range);
+            }
+            if (path.startsWith("/web/") || path.startsWith("/build/")) {
+                String ext = path.substring(path.lastIndexOf('.') + 1);
+                String type;
+                switch (ext) {
+                    case "html": type = "text/html"; break;
+                    case "mjs": case "js": type = "text/javascript"; break;
+                    case "css": type = "text/css"; break;
+                    case "svg": type = "image/svg+xml"; break;
+                    case "wasm": type = "application/wasm"; break;
+                    case "json": type = "application/json"; break;
+                    case "ftl": type = "text/plain"; break;
+                    default: type = "application/octet-stream";
+                }
+                return new WebResourceResponse(type, type.startsWith("text/") ? "UTF-8" : null,
+                    getAssets().open("pdfjs" + path, android.content.res.AssetManager.ACCESS_STREAMING));
+            }
+        } catch (IOException | IllegalArgumentException ignored) { }
+        return missing();
+    }
+
+    private static WebResourceResponse missing() {
+        return new WebResourceResponse("text/plain", "UTF-8", 404, "Not Found", Collections.emptyMap(), new ByteArrayInputStream(new byte[0]));
+    }
+    private static WebResourceResponse pdf(File file, String range) throws IOException {
+        long size = file.length(), start = 0, end = size - 1;
+        if (size == 0) return missing();
+        Map<String,String> headers = new HashMap<>();
+        headers.put("Accept-Ranges", "bytes");
+        headers.put("Cache-Control", "no-store");
+        boolean partial = range != null && range.matches("bytes=[0-9]{1,18}-[0-9]{0,18}");
+        if (partial) {
+            int dash = range.indexOf('-');
+            start = Long.parseLong(range.substring(6, dash));
+            if (dash + 1 < range.length()) end = Math.min(end, Long.parseLong(range.substring(dash + 1)));
+            if (start > end) {
+                headers.put("Content-Range", "bytes */" + size);
+                return new WebResourceResponse("application/pdf", null, 416, "Range Not Satisfiable", headers, new ByteArrayInputStream(new byte[0]));
+            }
+            headers.put("Content-Range", "bytes " + start + "-" + end + "/" + size);
         }
+        final long length = end - start + 1;
+        headers.put("Content-Length", Long.toString(length));
+        FileInputStream in = new FileInputStream(file);
+        try { in.getChannel().position(start); }
+        catch (IOException err) { in.close(); throw err; }
+        InputStream body = new FilterInputStream(in) {
+            long remaining = length;
+            @Override public int read() throws IOException { if (remaining == 0) return -1; int b = in.read(); if (b >= 0) remaining--; return b; }
+            @Override public int read(byte[] b, int off, int len) throws IOException {
+                if (len == 0) return 0;
+                if (remaining == 0) return -1;
+                int n = in.read(b, off, (int) Math.min(len, remaining));
+                if (n > 0) remaining -= n;
+                return n;
+            }
+        };
+        return new WebResourceResponse("application/pdf", null, partial ? 206 : 200, partial ? "Partial Content" : "OK", headers, body);
     }
-    private void changeZoom(float factor) {
-        if (renderer == null) return;
-        zoom = Math.max(1, Math.min(3, zoom * factor));
-        render(false);
-    }
-    private void step(int direction) {
-        if (renderer == null) return;
-        int index = columns ? page * 2 + half : page;
-        int count = renderer.getPageCount() * (columns ? 2 : 1);
-        index = Math.max(0, Math.min(count - 1, index + direction));
-        page = columns ? index / 2 : index;
-        half = columns ? index % 2 : 0;
-        render(true);
-    }
-    private void jump() {
-        if (renderer == null) return;
-        EditText input = new EditText(this);
-        input.setInputType(android.text.InputType.TYPE_CLASS_NUMBER);
-        input.setHint("1–" + renderer.getPageCount());
-        new android.app.AlertDialog.Builder(this).setTitle("Перейти на страницу")
-            .setView(input).setNegativeButton("Отмена", null).setPositiveButton("Перейти", (d,w) -> {
-                try {
-                    int target = Integer.parseInt(input.getText().toString());
-                    if (target >= 1 && target <= renderer.getPageCount()) {
-                        page = target - 1; half = 0; render(true);
-                    } else Toast.makeText(this, "Страницы нет", Toast.LENGTH_SHORT).show();
-                } catch (NumberFormatException ignored) { }
-            }).show();
-    }
-    private void updateLabel() {
-        column.setText(columns ? "Колонки: вкл." : "Колонки: выкл.");
-        boolean ready = renderer != null;
-        label.setText(ready ? (page+1) + " / " + renderer.getPageCount() + (columns ? (half == 0 ? " · левая" : " · правая") : "") : "Выбери PDF");
-        prev.setEnabled(ready && (page > 0 || columns && half == 1));
-        next.setEnabled(ready && (page+1 < renderer.getPageCount() || columns && half == 0));
-    }
-    private void render(boolean resetScroll) {
-        if (renderer == null) { updateLabel(); return; }
-        Bitmap rendered = null;
-        try (PdfRenderer.Page p = renderer.openPage(page)) {
-            float x = columns && half == 1 ? p.getWidth() * .49f : 0;
-            float width = columns ? p.getWidth() * .51f : p.getWidth();
-            int available = vertical.getWidth();
-            if (available <= 0) available = getResources().getDisplayMetrics().widthPixels;
-            float displayScale = available * zoom / width;
-            // Bound memory even for tall pages or high zoom levels.
-            float scale = Math.min(displayScale, Math.min((float) Math.sqrt(4_000_000d / (width * p.getHeight())), 4096f / Math.max(width, p.getHeight())));
-            rendered = Bitmap.createBitmap(Math.max(1, Math.round(width * scale)), Math.max(1, Math.round(p.getHeight() * scale)), Bitmap.Config.ARGB_8888);
-            rendered.eraseColor(Color.WHITE);
-            Matrix transform = new Matrix();
-            transform.setScale(scale, scale);
-            transform.postTranslate(-x * scale, 0);
-            p.render(rendered, null, transform, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY);
-            image.setImageBitmap(rendered);
-            bitmap = rendered;
-            rendered = null;
-            image.setLayoutParams(new android.widget.FrameLayout.LayoutParams(Math.max(1, Math.round(width * displayScale)), Math.max(1, Math.round(p.getHeight() * displayScale))));
-            if (resetScroll) { vertical.scrollTo(0, 0); horizontal.scrollTo(0, 0); }
-            getPreferences(0).edit().putString("uri", uri.toString()).putInt("page", page).putBoolean("columns", columns).putInt("half", half).apply();
-        } catch (RuntimeException err) {
-            if (rendered != null) rendered.recycle();
-            Toast.makeText(this, "Не удалось отрисовать страницу", Toast.LENGTH_SHORT).show();
-        }
-        updateLabel();
-    }
-    @Override public void onConfigurationChanged(Configuration c) {
-        super.onConfigurationChanged(c); vertical.post(() -> render(false));
-    }
-    @Override protected void onDestroy() {
-        image.setImageDrawable(null);
-        bitmap = null;
-        if (renderer != null) renderer.close();
-        super.onDestroy();
-    }
+    @Override protected void onDestroy() { worker.shutdown(); view.destroy(); super.onDestroy(); }
 }

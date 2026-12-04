@@ -1,0 +1,33 @@
+from pathlib import Path
+import hashlib
+import shutil
+import sys
+import urllib.request
+import zipfile
+
+VERSION = '6.5.438'
+DIGEST = '55138aa33b5f1f6f68809895338b947f395f344eb6381d424b2420d6daa6a844'
+BASE = Path(__file__).resolve().parent
+cache = BASE.parent / 'build' / 'vendor' / 'pdfjs.zip'
+cache.parent.mkdir(parents=True, exist_ok=True)
+if not cache.exists():
+    url = f'https://github.com/mozilla/pdf.js/releases/download/v{VERSION}/pdfjs-{VERSION}-legacy-dist.zip'
+    with urllib.request.urlopen(url, timeout=60) as resp, cache.with_suffix('.tmp').open('wb') as out:
+        shutil.copyfileobj(resp, out)
+    cache.with_suffix('.tmp').replace(cache)
+if hashlib.sha256(cache.read_bytes()).hexdigest() != DIGEST:
+    raise SystemExit(f'PDF.js archive checksum mismatch: {cache}')
+assets = Path(sys.argv[1])
+assets.mkdir(parents=True, exist_ok=True)
+with zipfile.ZipFile(cache) as z:
+    for name in z.namelist():
+        if not name.lower().endswith('.pdf'):
+            z.extract(name, assets)
+web = assets / 'web'
+for name in ['app.js', 'app.css']:
+    shutil.copyfile(BASE / name, web / name)
+html = web / 'viewer.html'
+text = html.read_text(encoding='utf-8')
+marker = '<script src="viewer.mjs" type="module"></script>'
+assert text.count(marker) == 1
+html.write_text(text.replace(marker, '<link rel="stylesheet" href="app.css">\n<script src="app.js"></script>\n' + marker).replace('connect-src * blob: data:', "connect-src 'self' blob: data:"), encoding='utf-8')

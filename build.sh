@@ -5,10 +5,11 @@ cd "$(dirname "$0")"
 : "${ANDROID_JAR:?Set ANDROID_JAR to an Android 34 SDK android.jar}"
 : "${BUILD_TOOLS:?Set BUILD_TOOLS to the Android 34 build-tools directory}"
 mkdir -p build/classes build/dex dist
-"$JAVA_HOME/bin/javac" --release 8 -cp "$ANDROID_JAR" -d build/classes src/org/beatrice/pdfreader/ReaderActivity.java
+python3 viewer/prepare.py build/assets/pdfjs
+"$JAVA_HOME/bin/javac" --release 8 -cp "$ANDROID_JAR" -d build/classes src/org/beatrice/pdfreader/*.java
 "$JAVA_HOME/bin/jar" cf build/classes.jar -C build/classes .
 "$JAVA_HOME/bin/java" -cp "$BUILD_TOOLS/lib/d8.jar" com.android.tools.r8.D8 --min-api 23 --lib "$ANDROID_JAR" --output build/dex build/classes.jar
-"$BUILD_TOOLS/aapt2" link -I "$ANDROID_JAR" --manifest AndroidManifest.xml -o build/base.apk
+"$BUILD_TOOLS/aapt2" link -I "$ANDROID_JAR" --manifest AndroidManifest.xml -A build/assets -o build/base.apk
 python3 -c 'import zipfile; f=zipfile.ZipFile("build/base.apk","a",zipfile.ZIP_STORED); f.write("build/dex/classes.dex","classes.dex"); f.close()'
 "$BUILD_TOOLS/zipalign" -f 4 build/base.apk build/aligned.apk
 if [[ ! -f build/debug.keystore ]]; then

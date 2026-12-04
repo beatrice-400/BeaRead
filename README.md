@@ -1,9 +1,7 @@
 # PDF Reader for Android
 
-Minimal offline PDF reader for Android 6.0+. Uses the platform PdfRenderer, with no network permission. Open a file from the Android picker or via Open with. Tap the page number to jump. Column mode shows the left and then the right half (manual toggle, no automatic column detection). The reader remembers the last document and position when the file provider grants persistent access.
+Offline reader for Android 6.0+ with an up-to-date Android System WebView. Open a PDF from the Android picker or with **Open with**. Pinch to zoom; use the view menu to fit the page to width or height, or switch portrait/landscape. Tap the magnifying glass to find text, and long-press selectable text to select or copy. Image-only scans need a text layer (OCR is not included). The view menu also opens the classic two-column reader. The app keeps a private local copy of the last opened PDF.
 
 ## Build
 
-On Linux, set JAVA_HOME to JDK 17, ANDROID_JAR to the Android API 34 android.jar, and BUILD_TOOLS to Android SDK Build Tools 34.0.0. Run `bash build.sh` with Python 3 available. The result is `dist/PDF-Reader.apk`, signed with a local debug key.
-
-Not yet tested on a device or emulator. Search, text selection, and password-protected PDFs are not supported.
+On Linux, set `JAVA_HOME` to JDK 17, `ANDROID_JAR` to the Android API 34 `android.jar`, and `BUILD_TOOLS` to Android SDK Build Tools 34.0.0. Run `bash build.sh` with Python 3 available. The first build downloads a pinned, checksum-verified legacy distribution of [Mozilla PDF.js](https://github.com/mozilla/pdf.js), which is bundled with its license. The app itself does not request network permission. Output: `dist/PDF-Reader.apk`, signed with the local debug key.

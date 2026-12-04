@@ -1,0 +1,21 @@
+:root { --toolbar-height: 54px; }
+#toolbarViewerLeft, #toolbarViewerMiddle, #toolbarViewerRight { display: none !important; }
+#toolbarContainer { background: #161e2d; border: 0; }
+#readerBar { box-sizing: border-box; align-items: center; display: flex; gap: 5px; width: 100%; height: 54px; padding: 0 8px; font: 500 14px system-ui, sans-serif; color: #e5edf8; }
+#readerBar .space { flex: 1; }
+#readerBar button, #readerWelcome button, #readerMenu button { border: 0; border-radius: 10px; font: inherit; cursor: pointer; }
+#readerBar button { min-width: 44px; min-height: 44px; padding: 0 8px; color: #e5edf8; background: transparent; }
+#readerBar button:active { background: #364762; }
+#readerBar button:disabled, #readerMenu button:disabled { opacity: .38; cursor: default; }
+#readerBar svg { width: 23px; height: 23px; vertical-align: middle; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
+#readerBar #openDoc, #readerWelcome button { background: #96c4ff; color: #0f213d; padding: 0 13px; }
+#readerPage { width: 4ch; padding: 6px; background: #29384f; border: 1px solid #5e7595; border-radius: 6px; color: inherit; font: inherit; text-align: center; }
+#readerCount { white-space: nowrap; }
+#readerMenu { position: absolute; inset: 56px 8px auto auto; z-index: 100; padding: 5px; border: 1px solid #445570; border-radius: 14px; background: #202c42; color: #eef4ff; box-shadow: 0 8px 27px #0006; font: 500 15px system-ui, sans-serif; }
+#readerMenu button { display: block; width: 100%; min-height: 44px; text-align: left; color: inherit; background: transparent; padding: 0 14px; }
+#readerMenu button.selected, #readerMenu button:active { background: #364762; }
+#readerWelcome { position: absolute; inset: 0; display: grid; place-content: center; justify-items: center; color: light-dark(#1c293f, #e8effa); text-align: center; font: 16px system-ui, sans-serif; }
+#readerWelcome h1 { margin: 0; font-size: 26px; }
+#readerWelcome button { min-height: 44px; }
+#viewerContainer { touch-action: pan-x pan-y; }
+#mainContainer #findbar { inset-inline-start: 6px; }
