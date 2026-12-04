@@ -4,4 +4,6 @@ Offline reader for Android with an up-to-date Android System WebView. Open a PDF
 
 ## Build
 
-On Linux, set `JAVA_HOME` to JDK 17, `ANDROID_JAR` to the Android API 34 `android.jar`, and `BUILD_TOOLS` to Android SDK Build Tools 34.0.0. Run `bash build.sh` with Python 3 available. The first build downloads a pinned, checksum-verified legacy distribution of [Mozilla PDF.js](https://github.com/mozilla/pdf.js), which is bundled with its license. The app itself does not request network permission. Output: `dist/PDF-Reader.apk`, signed with the local debug key.
+On Linux, set `JAVA_HOME` to JDK 17, `ANDROID_JAR` to the Android API 36 `android.jar`, and `BUILD_TOOLS` to Android SDK Build Tools 34.0.0. Run `bash build.sh` with Python 3 available. The first build downloads a pinned, checksum-verified legacy distribution of [Mozilla PDF.js](https://github.com/mozilla/pdf.js), which is bundled with its license. The app itself does not request network permission. Output: `dist/PDF-Reader.apk`, signed with the local debug key.
+
+The Android CI test exercises the system picker, document rendering, fit controls, search, text selection, and landscape in Android WebView on an emulator. Debug inspection is enabled only for test builds.

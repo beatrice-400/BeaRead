@@ -4,11 +4,17 @@ import android.app.Activity;
 import android.content.Intent;
 import android.content.pm.ActivityInfo;
 import android.content.res.Configuration;
+import android.database.Cursor;
 import android.graphics.Color;
 import android.net.Uri;
+import android.os.Build;
 import android.os.Bundle;
+import android.provider.OpenableColumns;
 import android.util.Base64;
+import android.view.WindowInsets;
 import android.webkit.*;
+import android.widget.FrameLayout;
+import android.widget.ProgressBar;
 import android.widget.Toast;
 import java.io.*;
 import java.util.Collections;
@@ -22,8 +28,10 @@ public final class ReaderActivity extends Activity {
     private static final int PICK = 42;
     private final ExecutorService worker = Executors.newSingleThreadExecutor();
     private WebView view;
+    private ProgressBar progress;
     private File papers;
     private volatile String current;
+    private volatile String title;
     private boolean loading;
 
     @Override public void onCreate(Bundle saved) {
@@ -33,6 +41,7 @@ public final class ReaderActivity extends Activity {
         papers = new File(getFilesDir(), "papers");
         papers.mkdirs();
         current = getPreferences(0).getString("document", null);
+        title = getPreferences(0).getString("title", "");
         if (current != null && !new File(papers, current).isFile()) current = null;
         view = new WebView(this);
         view.setBackgroundColor(Color.rgb(22, 30, 45));
@@ -55,7 +64,23 @@ public final class ReaderActivity extends Activity {
                 return true;
             }
         });
-        setContentView(view);
+        FrameLayout root = new FrameLayout(this);
+        root.setBackgroundColor(Color.rgb(22, 30, 45));
+        root.addView(view, new FrameLayout.LayoutParams(-1, -1));
+        progress = new ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal);
+        progress.setIndeterminate(true);
+        progress.setContentDescription("Открываю PDF");
+        progress.setVisibility(android.view.View.GONE);
+        root.addView(progress, new FrameLayout.LayoutParams(-1, Math.max(3, Math.round(3 * getResources().getDisplayMetrics().density))));
+        if (Build.VERSION.SDK_INT >= 35) {
+            getWindow().setDecorFitsSystemWindows(false);
+            root.setOnApplyWindowInsetsListener((v, insets) -> {
+                android.graphics.Insets safe = insets.getInsets(WindowInsets.Type.systemBars() | WindowInsets.Type.displayCutout() | WindowInsets.Type.ime());
+                v.setPadding(safe.left, safe.top, safe.right, safe.bottom);
+                return WindowInsets.CONSUMED;
+            });
+        }
+        setContentView(root);
         showDocument();
         if (saved == null && getIntent().getData() != null) importDocument(getIntent().getData());
     }
@@ -88,9 +113,11 @@ public final class ReaderActivity extends Activity {
     private void importDocument(Uri uri) {
         if (!"content".equals(uri.getScheme()) || loading) return;
         loading = true;
+        progress.setVisibility(android.view.View.VISIBLE);
         final String name = UUID.randomUUID().toString() + ".pdf";
         worker.execute(() -> {
             File file = new File(papers, name);
+            final String displayName = displayName(uri);
             boolean ok = false;
             try (InputStream in = getContentResolver().openInputStream(uri); OutputStream out = new FileOutputStream(file)) {
                 if (in == null) throw new IOException();
@@ -103,14 +130,26 @@ public final class ReaderActivity extends Activity {
             runOnUiThread(() -> {
                 loading = false;
                 if (isDestroyed() || isFinishing()) { file.delete(); return; }
+                progress.setVisibility(android.view.View.GONE);
                 if (!success) { Toast.makeText(this, "Не удалось открыть PDF", Toast.LENGTH_LONG).show(); return; }
                 String previous = current;
+                title = displayName;
                 current = name;
-                getPreferences(0).edit().putString("document", name).apply();
+                getPreferences(0).edit().putString("document", name).putString("title", title).apply();
                 showDocument();
                 if (previous != null) new File(papers, previous).delete();
             });
         });
+    }
+
+    private String displayName(Uri uri) {
+        try (Cursor cursor = getContentResolver().query(uri, new String[]{OpenableColumns.DISPLAY_NAME}, null, null, null)) {
+            if (cursor != null && cursor.moveToFirst()) {
+                String name = cursor.getString(0);
+                if (name != null && !name.trim().isEmpty()) return name.substring(0, Math.min(200, name.length()));
+            }
+        } catch (RuntimeException ignored) { }
+        return "Документ.pdf";
     }
 
     private boolean isLocal(Uri uri) { return "https".equals(uri.getScheme()) && HOST.equals(uri.getHost()) && uri.getPort() == -1; }
@@ -154,6 +193,7 @@ public final class ReaderActivity extends Activity {
             File file = activeFile(id);
             return file == null ? 0 : file.length();
         }
+        @JavascriptInterface public String title(String id) { return activeFile(id) == null ? "" : title; }
         @JavascriptInterface public String read(String id, long start, int count) {
             File file = activeFile(id);
             if (file == null || start < 0 || count <= 0 || count > 262144 || start > file.length() - count) return "";

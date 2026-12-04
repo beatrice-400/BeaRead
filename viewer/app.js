@@ -15,8 +15,8 @@ document.addEventListener("DOMContentLoaded", () => {
   const bar = document.createElement("div");
   bar.id = "readerBar";
   bar.innerHTML = `<button id="openDoc" type="button" aria-label="Открыть PDF">Открыть</button>
+    <span id="readerTitle" class="space">PDF Reader</span>
     <input id="readerPage" type="text" inputmode="numeric" aria-label="Номер страницы" hidden><span id="readerCount" hidden></span>
-    <span class="space"></span>
     <button id="readerFind" type="button" aria-label="Поиск по тексту" disabled><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.8" cy="10.8" r="6.3"/><path d="m16 16 4.3 4.3"/></svg></button>
     <button id="readerFit" type="button" aria-label="Масштаб и вид" aria-expanded="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 4H4v4m12-4h4v4m0 8v4h-4M4 16v4h4"/><rect x="8" y="7" width="8" height="10" rx="1"/></svg></button>`;
   toolbar.append(bar);
@@ -43,7 +43,7 @@ document.addEventListener("DOMContentLoaded", () => {
   const welcome = document.createElement("section");
   welcome.id = "readerWelcome";
   welcome.setAttribute("role", "status");
-  welcome.innerHTML = `<h1>PDF Reader</h1><p></p><button type="button"></button>`;
+  welcome.innerHTML = `<svg viewBox="0 0 48 48" aria-hidden="true"><path d="M13 5h15l8 8v29H13zM28 5v9h8M18 22h13M18 29h13M18 36h9"/></svg><h1>PDF Reader</h1><p></p><button type="button"></button>`;
   el("viewerContainer").append(welcome);
   const status = welcome.querySelector("p"), pick = welcome.querySelector("button");
   status.textContent = source ? "Открываю PDF…" : "Открой PDF, чтобы начать чтение.";
@@ -83,6 +83,9 @@ document.addEventListener("DOMContentLoaded", () => {
     const bridge = window.ReaderDocument;
     const length = bridge ? bridge.size(source) : 0;
     if (!Number.isSafeInteger(length) || length <= 0) { failed("FILE"); return; }
+    const name = bridge.title?.(source) || "Документ.pdf";
+    el("readerTitle").textContent = name;
+    el("readerTitle").title = name;
     const chunkSize = 256 * 1024;
     function read(begin, end) {
       const bytes = new Uint8Array(end - begin);

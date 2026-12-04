@@ -1,6 +1,6 @@
-<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="org.beatrice.pdfreader" android:versionCode="4" android:versionName="0.2.2">
-    <uses-sdk android:minSdkVersion="23" android:targetSdkVersion="34" />
-    <application android:label="PDF Reader" android:theme="@android:style/Theme.Material.Light.NoActionBar" android:allowBackup="false">
+<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="org.beatrice.pdfreader" android:versionCode="5" android:versionName="0.3.0">
+    <uses-sdk android:minSdkVersion="23" android:targetSdkVersion="36" />
+    <application android:label="PDF Reader" android:icon="@drawable/reader_icon" android:theme="@android:style/Theme.Material.NoActionBar" android:allowBackup="false" android:usesCleartextTraffic="false">
         <activity android:name=".ReaderActivity" android:exported="true" android:launchMode="singleTop" android:configChanges="orientation|screenSize|keyboardHidden" android:windowSoftInputMode="adjustResize">
             <intent-filter><action android:name="android.intent.action.MAIN"/><category android:name="android.intent.category.LAUNCHER"/></intent-filter>
             <intent-filter><action android:name="android.intent.action.VIEW"/><category android:name="android.intent.category.DEFAULT"/><data android:scheme="content" android:mimeType="application/pdf"/></intent-filter>

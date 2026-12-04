@@ -20,8 +20,8 @@ jobs:
           log-accepted-android-sdk-licenses: false
       - name: Build Android test APK
         run: |
-          sdkmanager 'platforms;android-34' 'build-tools;34.0.0'
-          READER_DEBUG=1 ANDROID_JAR="$ANDROID_HOME/platforms/android-34/android.jar" BUILD_TOOLS="$ANDROID_HOME/build-tools/34.0.0" bash build.sh
+          sdkmanager 'platforms;android-36' 'build-tools;34.0.0'
+          READER_DEBUG=1 ANDROID_JAR="$ANDROID_HOME/platforms/android-36/android.jar" BUILD_TOOLS="$ANDROID_HOME/build-tools/34.0.0" bash build.sh
           python3 -m venv /tmp/reader-tests
           /tmp/reader-tests/bin/pip install 'websockets==15.0.1'
       - name: Enable KVM
