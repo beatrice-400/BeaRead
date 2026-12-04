@@ -43,15 +43,20 @@ def tap_node(nodes, predicate):
 
 
 def pick_sample():
+    time.sleep(2)
     for _ in range(8):
-        adb('shell', 'uiautomator', 'dump', '/sdcard/window.xml')
-        xml = adb('shell', 'cat', '/sdcard/window.xml')
+        try:
+            adb('shell', 'uiautomator', 'dump', '/data/local/tmp/reader-window.xml')
+            xml = adb('shell', 'cat', '/data/local/tmp/reader-window.xml')
+        except subprocess.CalledProcessError:
+            time.sleep(.8)
+            continue
         (OUT / 'picker.xml').write_bytes(xml)
         nodes = list(ET.fromstring(xml).iter('node'))
         if tap_node(nodes, lambda n: n.get('text') == 'Reader-smoke.pdf'):
             return
-        if not tap_node(nodes, lambda n: n.get('text') in ('Downloads', 'Download') and n.get('clickable') == 'true'):
-            tap_node(nodes, lambda n: n.get('content-desc') == 'Show roots')
+        if not tap_node(nodes, lambda n: n.get('text') == 'Downloads' and n.get('resource-id', '').endswith('/title')):
+            tap_node(nodes, lambda n: 'roots' in n.get('content-desc', '').lower() or n.get('content-desc') == 'Open navigation drawer')
         time.sleep(0.7)
     raise AssertionError('Android file picker did not show Reader-smoke.pdf')
 
@@ -83,7 +88,9 @@ async def exercise(socket):
             raise AssertionError((expr, await js('document.body?.innerText.slice(0, 1800)'), await js('navigator.userAgent')))
         await until('!!document.querySelector("#openDoc")')
         assert await js('typeof window.ReaderDocument.read === "function"')
-        await js('document.querySelector("#openDoc").click()')
+        x, y = await js('(()=>{const r=document.querySelector("#openDoc").getBoundingClientRect();return [r.x+r.width/2,r.y+r.height/2];})()')
+        await rpc('Input.dispatchTouchEvent', type='touchStart', touchPoints=[dict(x=x,y=y)])
+        await rpc('Input.dispatchTouchEvent', type='touchEnd', touchPoints=[])
         await asyncio.to_thread(pick_sample)
         await until('document.querySelector("#readerCount")?.textContent === "/ 1" && !!document.querySelector("canvas") && !document.querySelector("#readerWelcome")')
         print('PASS: Android picker, native import, WebView rendering', flush=True)
