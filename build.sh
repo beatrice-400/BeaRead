@@ -4,6 +4,7 @@ cd "$(dirname "$0")"
 : "${JAVA_HOME:?Set JAVA_HOME to JDK 17}"
 : "${ANDROID_JAR:?Set ANDROID_JAR to an Android 34 SDK android.jar}"
 : "${BUILD_TOOLS:?Set BUILD_TOOLS to the Android 34 build-tools directory}"
+rm -rf build/classes build/dex
 mkdir -p build/classes build/dex dist
 python3 viewer/prepare.py build/assets/pdfjs
 "$JAVA_HOME/bin/javac" --release 8 -cp "$ANDROID_JAR" -d build/classes src/org/beatrice/pdfreader/*.java

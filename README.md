@@ -1,6 +1,6 @@
 # PDF Reader for Android
 
-Offline reader for Android 6.0+ with an up-to-date Android System WebView. Open a PDF from the Android picker or with **Open with**. Pinch to zoom; use the view menu to fit the page to width or height, or switch portrait/landscape. Tap the magnifying glass to find text, and long-press selectable text to select or copy. Image-only scans need a text layer (OCR is not included). The view menu also opens the classic two-column reader. The app keeps a private local copy of the last opened PDF.
+Offline reader for Android with an up-to-date Android System WebView. Open a PDF from the Android picker or with **Open with**. Pinch to zoom; use the view menu to fit the page to width or height, or switch portrait/landscape. Tap the magnifying glass to find text, and long-press selectable text to select or copy. Image-only scans need a text layer (OCR is not included). The app keeps a private local copy of the last opened PDF and passes its bytes directly to the bundled renderer, without a local web server.
 
 ## Build
 

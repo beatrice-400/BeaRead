@@ -7,10 +7,12 @@ import android.content.res.Configuration;
 import android.graphics.Color;
 import android.net.Uri;
 import android.os.Bundle;
+import android.util.Base64;
 import android.webkit.*;
 import android.widget.Toast;
 import java.io.*;
-import java.util.*;
+import java.util.Collections;
+import java.util.UUID;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ExecutorService;
 
@@ -21,7 +23,7 @@ public final class ReaderActivity extends Activity {
     private final ExecutorService worker = Executors.newSingleThreadExecutor();
     private WebView view;
     private File papers;
-    private String current;
+    private volatile String current;
     private boolean loading;
 
     @Override public void onCreate(Bundle saved) {
@@ -39,6 +41,7 @@ public final class ReaderActivity extends Activity {
         view.getSettings().setAllowFileAccess(false);
         view.getSettings().setAllowContentAccess(false);
         view.getSettings().setSupportZoom(false);
+        view.addJavascriptInterface(new DocumentSource(), "ReaderDocument");
         view.setWebViewClient(new WebViewClient() {
             @Override public WebResourceResponse shouldInterceptRequest(WebView v, WebResourceRequest r) { return serve(r); }
             @Override public boolean shouldOverrideUrlLoading(WebView v, WebResourceRequest r) {
@@ -63,7 +66,7 @@ public final class ReaderActivity extends Activity {
     }
 
     private void showDocument() {
-        view.loadUrl(ORIGIN + "/web/viewer.html" + (current == null ? "" : "?document=/doc/" + current));
+        view.loadUrl(ORIGIN + "/web/viewer.html" + (current == null ? "" : "?document=" + current));
     }
 
     private void action(String path) {
@@ -74,11 +77,6 @@ public final class ReaderActivity extends Activity {
         } else if ("/action/orientation".equals(path)) {
             boolean landscape = getResources().getConfiguration().orientation == Configuration.ORIENTATION_LANDSCAPE;
             setRequestedOrientation(landscape ? ActivityInfo.SCREEN_ORIENTATION_SENSOR_PORTRAIT : ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE);
-        } else if ("/action/basic".equals(path) && current != null) {
-            startActivity(new Intent(this, ColumnActivity.class).putExtra("document", current).putExtra("columns", false));
-        } else if (path != null && path.matches("/action/columns/[1-9][0-9]{0,8}") && current != null) {
-            startActivity(new Intent(this, ColumnActivity.class).putExtra("document", current)
-                .putExtra("page", Integer.parseInt(path.substring(path.lastIndexOf('/') + 1))));
         }
     }
 
@@ -122,17 +120,7 @@ public final class ReaderActivity extends Activity {
         String path = url.getPath();
         if (!isLocal(url) || path == null || path.contains("..") || !"GET".equals(request.getMethod())) return missing();
         try {
-            if (path.matches("/doc/[a-f0-9-]{36}\\.pdf")) {
-                File file = new File(papers, path.substring(5));
-                if (!file.isFile()) return missing();
-                // Reading as ArrayBuffer needs memory proportional to the file size.
-                if (file.length() > 64L * 1024 * 1024)
-                    return new WebResourceResponse("text/plain", "UTF-8", 413, "Content Too Large", Collections.emptyMap(), new ByteArrayInputStream(new byte[0]));
-                Map<String,String> headers = new HashMap<>();
-                headers.put("Content-Length", Long.toString(file.length()));
-                headers.put("Cache-Control", "no-store");
-                return new WebResourceResponse("application/pdf", null, 200, "OK", headers, new FileInputStream(file));
-            }
+
             if (path.startsWith("/web/") || path.startsWith("/build/")) {
                 String ext = path.substring(path.lastIndexOf('.') + 1);
                 String type;
@@ -155,6 +143,27 @@ public final class ReaderActivity extends Activity {
 
     private static WebResourceResponse missing() {
         return new WebResourceResponse("text/plain", "UTF-8", 404, "Not Found", Collections.emptyMap(), new ByteArrayInputStream(new byte[0]));
+    }
+
+    // Only the currently imported document is exposed to the bundled viewer.
+    public final class DocumentSource {
+        private File activeFile(String id) {
+            return id != null && id.equals(current) && id.matches("[a-f0-9-]{36}\\.pdf") ? new File(papers, id) : null;
+        }
+        @JavascriptInterface public long size(String id) {
+            File file = activeFile(id);
+            return file == null ? 0 : file.length();
+        }
+        @JavascriptInterface public String read(String id, long start, int count) {
+            File file = activeFile(id);
+            if (file == null || start < 0 || count <= 0 || count > 262144 || start > file.length() - count) return "";
+            try (RandomAccessFile in = new RandomAccessFile(file, "r")) {
+                byte[] data = new byte[count];
+                in.seek(start);
+                in.readFully(data);
+                return Base64.encodeToString(data, Base64.NO_WRAP);
+            } catch (IOException err) { return ""; }
+        }
     }
 
     @Override protected void onDestroy() { worker.shutdown(); view.destroy(); super.onDestroy(); }

@@ -23,7 +23,7 @@ document.addEventListener("DOMContentLoaded", () => {
   const menu = document.createElement("div");
   menu.id = "readerMenu";
   menu.hidden = true;
-  menu.innerHTML = `<button id="fitWidth" type="button" disabled>По ширине</button><button id="fitHeight" type="button" disabled>По высоте</button><button id="orientation" type="button">Повернуть экран</button><button id="columns" type="button" disabled>Читать по колонкам</button>`;
+  menu.innerHTML = `<button id="fitWidth" type="button" disabled>По ширине</button><button id="fitHeight" type="button" disabled>По высоте</button><button id="orientation" type="button">Повернуть экран</button>`;
   document.body.append(menu);
   const hideMenu = () => { menu.hidden = true; el("readerFit").setAttribute("aria-expanded", "false"); };
   el("openDoc").onclick = () => native("open");
@@ -33,7 +33,7 @@ document.addEventListener("DOMContentLoaded", () => {
   el("fitWidth").onclick = () => fit("page-width");
   el("fitHeight").onclick = () => fit("page-height");
   el("orientation").onclick = () => { hideMenu(); native("orientation"); };
-  el("columns").onclick = () => { hideMenu(); native(`columns/${app.pdfViewer.currentPageNumber}`); };
+
   document.addEventListener("pointerdown", e => { if (!menu.contains(e.target) && !el("readerFit").contains(e.target)) hideMenu(); });
   document.addEventListener("keydown", e => { if (e.key === "Escape") hideMenu(); });
   const page = el("readerPage"), count = el("readerCount");
@@ -45,28 +45,32 @@ document.addEventListener("DOMContentLoaded", () => {
   welcome.setAttribute("role", "status");
   welcome.innerHTML = `<h1>PDF Reader</h1><p></p><button type="button"></button>`;
   el("viewerContainer").append(welcome);
-  const status = welcome.querySelector("p"), fallback = welcome.querySelector("button");
+  const status = welcome.querySelector("p"), pick = welcome.querySelector("button");
   status.textContent = source ? "Открываю PDF…" : "Открой PDF, чтобы начать чтение.";
-  fallback.textContent = source ? "Открыть в простом режиме" : "Выбрать файл";
-  fallback.onclick = () => native(source ? "basic" : "open");
+  pick.textContent = "Выбрать файл";
+  pick.onclick = () => native("open");
   let rendered = false;
-  const failed = () => { if (!rendered) status.textContent = "Не удалось показать PDF в основном режиме."; };
+  const failed = (code, detail) => {
+    if (rendered) return;
+    const reason = typeof detail === "string" ? detail : detail?.message || "";
+    status.textContent = `Не удалось открыть PDF (${code}).${reason ? " " + reason.slice(0, 180) : ""}`;
+  };
   if (source) setTimeout(() => { if (!rendered && status.textContent === "Открываю PDF…") status.textContent = "PDF всё ещё загружается…"; }, 8000);
   app = window.PDFViewerApplication;
-  if (!app) { if (source) failed(); return; }
-  app.initializedPromise.then(() => {
+  if (!app) { if (source) failed("VIEWER"); return; }
+  app.initializedPromise.then(async () => {
     const loaded = () => {
       const total = app.pdfViewer.pagesCount;
       if (!total) return;
       page.hidden = count.hidden = false;
       page.value = app.pdfViewer.currentPageNumber;
       count.textContent = `/ ${total}`;
-      for (const id of ["readerFind", "fitWidth", "fitHeight", "columns"]) el(id).disabled = false;
+      for (const id of ["readerFind", "fitWidth", "fitHeight"]) el(id).disabled = false;
     };
     app.eventBus.on("pagesinit", loaded);
-    app.eventBus.on("documenterror", failed);
+
     app.eventBus.on("pagerendered", event => {
-      if (event.error) { failed(); return; }
+      if (event.error) { failed("RENDER", event.error); return; }
       if (!event.cssTransform) { rendered = true; welcome.remove(); }
     });
     app.eventBus.on("pagechanging", event => { page.value = event.pageNumber; });
@@ -75,18 +79,34 @@ document.addEventListener("DOMContentLoaded", () => {
       el("fitHeight").classList.toggle("selected", event.presetValue === "page-height");
     });
     loaded();
-    if (source) {
-      // WebView's intercepted local responses don't always behave like a web server
-      // for streaming and Range. Pass the actual bytes to PDF.js instead.
-      const xhr = new XMLHttpRequest();
-      xhr.open("GET", source);
-      xhr.responseType = "arraybuffer";
-      xhr.onerror = failed;
-      xhr.onload = () => {
-        if (xhr.status !== 200 || !xhr.response || !xhr.response.byteLength) { failed(); return; }
-        app.open({data: new Uint8Array(xhr.response)}).catch(failed);
-      };
-      xhr.send();
+    if (!source) return;
+    const bridge = window.ReaderDocument;
+    const length = bridge ? bridge.size(source) : 0;
+    if (!Number.isSafeInteger(length) || length <= 0) { failed("FILE"); return; }
+    const chunkSize = 256 * 1024;
+    function read(begin, end) {
+      const bytes = new Uint8Array(end - begin);
+      for (let offset = begin; offset < end; offset += chunkSize) {
+        const size = Math.min(chunkSize, end - offset);
+        const decoded = atob(bridge.read(source, offset, size));
+        if (decoded.length !== size) throw new Error("Не удалось прочитать файл");
+        for (let i = 0; i < size; i++) bytes[offset - begin + i] = decoded.charCodeAt(i);
+      }
+      return bytes;
     }
-  }).catch(failed);
+    try {
+      // Use the bundled worker handler directly: Android WebView need not load
+      // a second module graph from the intercepted origin in a worker context.
+      globalThis.pdfjsWorker = await import("../build/pdf.worker.mjs");
+    } catch (error) { failed("ENGINE", error); return; }
+    try {
+      const { PDFDataRangeTransport } = await import("../build/pdf.mjs");
+      const range = new PDFDataRangeTransport(length, read(0, Math.min(length, chunkSize)), true);
+      range.requestDataRange = (begin, end) => {
+        try { range.onDataRange(begin, read(begin, end)); }
+        catch (error) { failed("READ", error); app.close().catch(() => {}); }
+      };
+      await app.open({ range, disableWorkerRendering: true, disableStream: true, disableAutoFetch: true, rangeChunkSize: chunkSize });
+    } catch (error) { failed("PDF", error); }
+  }).catch(error => failed("INIT", error));
 });
