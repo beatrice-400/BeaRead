@@ -63,7 +63,7 @@ public final class ColumnActivity extends Activity {
             open(Uri.fromFile(local), true);
             if (renderer != null) {
                 page = Math.max(0, Math.min(renderer.getPageCount() - 1, getIntent().getIntExtra("page", 1) - 1));
-                columns = true;
+                columns = getIntent().getBooleanExtra("columns", true);
                 half = 0;
                 updateLabel();
             }

@@ -1,13 +1,13 @@
 "use strict";
 const el = id => document.getElementById(id);
 let app;
-const source = new URLSearchParams(location.search).get("file");
+const source = new URLSearchParams(location.search).get("document");
 function native(action) { location.assign(`/action/${action}`); }
 document.addEventListener("webviewerloaded", () => {
   const options = window.PDFViewerApplicationOptions;
   options?.set("enableScripting", false);
   options?.set("disablePreferences", true);
-  options?.set("defaultUrl", "");
+  if (options) options.set("defaultUrl", "");
   options?.set("enablePermissions", true);
 });
 document.addEventListener("DOMContentLoaded", () => {
@@ -40,15 +40,20 @@ document.addEventListener("DOMContentLoaded", () => {
   page.onfocus = () => page.select();
   page.onchange = () => { const n = Number(page.value); if (Number.isInteger(n) && n > 0 && n <= app.pdfViewer.pagesCount) app.pdfViewer.currentPageNumber = n; page.value = app.pdfViewer.currentPageNumber; };
   page.onkeydown = e => { if (e.key === "Enter") page.blur(); };
-  if (!source) {
-    const welcome = document.createElement("section");
-    welcome.id = "readerWelcome";
-    welcome.innerHTML = `<h1>PDF Reader</h1><p>Открой PDF, чтобы начать чтение.</p><button type="button">Выбрать файл</button>`;
-    welcome.querySelector("button").onclick = () => native("open");
-    el("viewerContainer").append(welcome);
-  }
+  const welcome = document.createElement("section");
+  welcome.id = "readerWelcome";
+  welcome.setAttribute("role", "status");
+  welcome.innerHTML = `<h1>PDF Reader</h1><p></p><button type="button"></button>`;
+  el("viewerContainer").append(welcome);
+  const status = welcome.querySelector("p"), fallback = welcome.querySelector("button");
+  status.textContent = source ? "Открываю PDF…" : "Открой PDF, чтобы начать чтение.";
+  fallback.textContent = source ? "Открыть в простом режиме" : "Выбрать файл";
+  fallback.onclick = () => native(source ? "basic" : "open");
+  let rendered = false;
+  const failed = () => { if (!rendered) status.textContent = "Не удалось показать PDF в основном режиме."; };
+  if (source) setTimeout(() => { if (!rendered && status.textContent === "Открываю PDF…") status.textContent = "PDF всё ещё загружается…"; }, 8000);
   app = window.PDFViewerApplication;
-  if (!app) return;
+  if (!app) { if (source) failed(); return; }
   app.initializedPromise.then(() => {
     const loaded = () => {
       const total = app.pdfViewer.pagesCount;
@@ -59,11 +64,29 @@ document.addEventListener("DOMContentLoaded", () => {
       for (const id of ["readerFind", "fitWidth", "fitHeight", "columns"]) el(id).disabled = false;
     };
     app.eventBus.on("pagesinit", loaded);
+    app.eventBus.on("documenterror", failed);
+    app.eventBus.on("pagerendered", event => {
+      if (event.error) { failed(); return; }
+      if (!event.cssTransform) { rendered = true; welcome.remove(); }
+    });
     app.eventBus.on("pagechanging", event => { page.value = event.pageNumber; });
     app.eventBus.on("scalechanging", event => {
       el("fitWidth").classList.toggle("selected", event.presetValue === "page-width");
       el("fitHeight").classList.toggle("selected", event.presetValue === "page-height");
     });
     loaded();
-  });
+    if (source) {
+      // WebView's intercepted local responses don't always behave like a web server
+      // for streaming and Range. Pass the actual bytes to PDF.js instead.
+      const xhr = new XMLHttpRequest();
+      xhr.open("GET", source);
+      xhr.responseType = "arraybuffer";
+      xhr.onerror = failed;
+      xhr.onload = () => {
+        if (xhr.status !== 200 || !xhr.response || !xhr.response.byteLength) { failed(); return; }
+        app.open({data: new Uint8Array(xhr.response)}).catch(failed);
+      };
+      xhr.send();
+    }
+  }).catch(failed);
 });

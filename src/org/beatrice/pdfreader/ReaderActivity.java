@@ -63,7 +63,7 @@ public final class ReaderActivity extends Activity {
     }
 
     private void showDocument() {
-        view.loadUrl(ORIGIN + "/web/viewer.html" + (current == null ? "" : "?file=/doc/" + current));
+        view.loadUrl(ORIGIN + "/web/viewer.html" + (current == null ? "" : "?document=/doc/" + current));
     }
 
     private void action(String path) {
@@ -74,6 +74,8 @@ public final class ReaderActivity extends Activity {
         } else if ("/action/orientation".equals(path)) {
             boolean landscape = getResources().getConfiguration().orientation == Configuration.ORIENTATION_LANDSCAPE;
             setRequestedOrientation(landscape ? ActivityInfo.SCREEN_ORIENTATION_SENSOR_PORTRAIT : ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE);
+        } else if ("/action/basic".equals(path) && current != null) {
+            startActivity(new Intent(this, ColumnActivity.class).putExtra("document", current).putExtra("columns", false));
         } else if (path != null && path.matches("/action/columns/[1-9][0-9]{0,8}") && current != null) {
             startActivity(new Intent(this, ColumnActivity.class).putExtra("document", current)
                 .putExtra("page", Integer.parseInt(path.substring(path.lastIndexOf('/') + 1))));
@@ -121,10 +123,15 @@ public final class ReaderActivity extends Activity {
         if (!isLocal(url) || path == null || path.contains("..") || !"GET".equals(request.getMethod())) return missing();
         try {
             if (path.matches("/doc/[a-f0-9-]{36}\\.pdf")) {
-                String range = null;
-                for (Map.Entry<String,String> h : request.getRequestHeaders().entrySet())
-                    if (h.getKey().equalsIgnoreCase("Range")) range = h.getValue();
-                return pdf(new File(papers, path.substring(5)), range);
+                File file = new File(papers, path.substring(5));
+                if (!file.isFile()) return missing();
+                // Reading as ArrayBuffer needs memory proportional to the file size.
+                if (file.length() > 64L * 1024 * 1024)
+                    return new WebResourceResponse("text/plain", "UTF-8", 413, "Content Too Large", Collections.emptyMap(), new ByteArrayInputStream(new byte[0]));
+                Map<String,String> headers = new HashMap<>();
+                headers.put("Content-Length", Long.toString(file.length()));
+                headers.put("Cache-Control", "no-store");
+                return new WebResourceResponse("application/pdf", null, 200, "OK", headers, new FileInputStream(file));
             }
             if (path.startsWith("/web/") || path.startsWith("/build/")) {
                 String ext = path.substring(path.lastIndexOf('.') + 1);
@@ -149,40 +156,6 @@ public final class ReaderActivity extends Activity {
     private static WebResourceResponse missing() {
         return new WebResourceResponse("text/plain", "UTF-8", 404, "Not Found", Collections.emptyMap(), new ByteArrayInputStream(new byte[0]));
     }
-    private static WebResourceResponse pdf(File file, String range) throws IOException {
-        long size = file.length(), start = 0, end = size - 1;
-        if (size == 0) return missing();
-        Map<String,String> headers = new HashMap<>();
-        headers.put("Accept-Ranges", "bytes");
-        headers.put("Cache-Control", "no-store");
-        boolean partial = range != null && range.matches("bytes=[0-9]{1,18}-[0-9]{0,18}");
-        if (partial) {
-            int dash = range.indexOf('-');
-            start = Long.parseLong(range.substring(6, dash));
-            if (dash + 1 < range.length()) end = Math.min(end, Long.parseLong(range.substring(dash + 1)));
-            if (start > end) {
-                headers.put("Content-Range", "bytes */" + size);
-                return new WebResourceResponse("application/pdf", null, 416, "Range Not Satisfiable", headers, new ByteArrayInputStream(new byte[0]));
-            }
-            headers.put("Content-Range", "bytes " + start + "-" + end + "/" + size);
-        }
-        final long length = end - start + 1;
-        headers.put("Content-Length", Long.toString(length));
-        FileInputStream in = new FileInputStream(file);
-        try { in.getChannel().position(start); }
-        catch (IOException err) { in.close(); throw err; }
-        InputStream body = new FilterInputStream(in) {
-            long remaining = length;
-            @Override public int read() throws IOException { if (remaining == 0) return -1; int b = in.read(); if (b >= 0) remaining--; return b; }
-            @Override public int read(byte[] b, int off, int len) throws IOException {
-                if (len == 0) return 0;
-                if (remaining == 0) return -1;
-                int n = in.read(b, off, (int) Math.min(len, remaining));
-                if (n > 0) remaining -= n;
-                return n;
-            }
-        };
-        return new WebResourceResponse("application/pdf", null, partial ? 206 : 200, partial ? "Partial Content" : "OK", headers, body);
-    }
+
     @Override protected void onDestroy() { worker.shutdown(); view.destroy(); super.onDestroy(); }
 }
