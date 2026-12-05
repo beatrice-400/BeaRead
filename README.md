@@ -1,6 +1,6 @@
 # PDF Reader for Android
 
-An offline native PDF reader. It does not use WebView or need Android System WebView updates. Open via the system file picker or Android's “Open with”. Pinch or double-tap to zoom, tap the page counter to jump, and use the view menu to fit width/height or rotate. Long-press PDF text to select a word, drag the blue handle to extend it, and use Copy. Search and selection require a text layer; this app does not perform OCR.
+An offline native PDF reader. It does not use WebView or need Android System WebView updates. Open via the system file picker or Android's “Open with”. The home screen lists recently opened PDFs and restores their last page. Tap the page once to hide or show the reading toolbar. Pinch or double-tap to zoom, tap the page counter to jump, and use the toolbar icons to search, fit width/height, rotate, or return home. Long-press PDF text to select a word, drag the blue handle to extend it, and use Copy. Search and selection require a text layer; this app does not perform OCR.
 
 ## Rendering
 

@@ -14,6 +14,7 @@ final class TileReader extends View {
         void render(Request request);
         void select(int page, float x, float y, boolean extend);
         void copy(String text);
+        void toggleControls();
     }
     static final int TILE = 384;
     static final class Request {
@@ -43,7 +44,7 @@ final class TileReader extends View {
     private int sharpLevel, oldLevel, current=-1;
     private String inflight;
     private boolean scaling, selectionDrag, multiTouch;
-    private boolean fitHeight;
+    private boolean fitHeight, fitted;
     private Mark selection, match;
     private List<Mark> matches=Collections.emptyList();
     private ActionMode actionMode;
@@ -61,7 +62,7 @@ final class TileReader extends View {
                 if(!scaling&&!multiTouch&&!selectionDrag){fling.fling((int)sx,(int)sy,-(int)vx,-(int)vy,0,(int)maxX(),0,(int)maxY());postInvalidateOnAnimation();}return true;
             }
             @Override public boolean onDoubleTap(MotionEvent e){ clearSelection(); float start=widthZoom(pageNow()); changeZoom(zoom>start*1.3f?start:start*2.25f,e.getX(),e.getY()); redraw(); return true; }
-            @Override public boolean onSingleTapConfirmed(MotionEvent e){ if(selection!=null)clearSelection(); return true; }
+            @Override public boolean onSingleTapConfirmed(MotionEvent e){if(selection!=null)clearSelection();else if(!multiTouch)performClick();return true;}
             @Override public void onLongPress(MotionEvent e){ if(!multiTouch&&!scaling) hit(e.getX(),e.getY(),false); }
         });
         pinch=new ScaleGestureDetector(c,new ScaleGestureDetector.SimpleOnScaleGestureListener(){
@@ -74,8 +75,9 @@ final class TileReader extends View {
         });
         pinch.setQuickScaleEnabled(false);
     }
+    @Override public boolean performClick(){super.performClick();if(count()>0)host.toggleControls();return true;}
     void document(float[] w,float[] h,int start) {
-        clearSelection(); match=null;matches=Collections.emptyList();cache.evictAll();failed.clear();inflight=null;
+        clearSelection();fling.forceFinished(true);match=null;matches=Collections.emptyList();cache.evictAll();failed.clear();inflight=null;
         widths=w;heights=h;top=new float[h.length];docHeight=0;maxWidth=0;sharpLevel=oldLevel=0;current=-1;
         for(int i=0;i<h.length;i++){top[i]=docHeight;docHeight+=h[i]+12;maxWidth=Math.max(maxWidth,w[i]);}
         if(h.length>0) fit(false,Math.min(h.length-1,Math.max(0,start)));else invalidate();
@@ -93,7 +95,7 @@ final class TileReader extends View {
     private float widthZoom(int p){return Math.max(.12f,(Math.max(1,getWidth()-dp(20)))/widths[p]);}
     void fit(boolean height,int page){
         if(count()==0)return; if(getWidth()==0||getHeight()==0){post(()->fit(height,page));return;}
-        fitHeight=height; float desired=height?(getHeight()-dp(20))/heights[page]:widthZoom(page);
+        fitted=true;fitHeight=height; float desired=height?(getHeight()-dp(20))/heights[page]:widthZoom(page);
         zoom=Math.max(.08f,desired); sx=(maxWidth*zoom-getWidth())*.5f; sy=top[page]*zoom;clamp();redraw();
     }
     void jump(int page){if(count()==0)return;sy=top[Math.max(0,Math.min(page,count()-1))]*zoom;clamp();redraw();}
@@ -130,7 +132,17 @@ final class TileReader extends View {
         return true;
     }
     @Override public void computeScroll(){if(fling.computeScrollOffset()){sx=fling.getCurrX();sy=fling.getCurrY();postInvalidateOnAnimation();}}
-    @Override protected void onSizeChanged(int w,int h,int ow,int oh){if(count()>0){int p=pageNow();post(()->fit(fitHeight,p));}}
+    @Override protected void onSizeChanged(int w,int h,int ow,int oh){
+        if(count()==0||w==0||h==0)return;
+        fling.forceFinished(true);
+        int p=pageAt((sy+oh*.35f-yInset())/zoom);
+        if(fitted&&(fitHeight||w!=ow)){
+            float anchor=sy/zoom;
+            zoom=Math.max(.08f,fitHeight?(h-dp(20))/heights[p]:widthZoom(p));
+            sy=anchor*zoom;sx=(maxWidth*zoom-w)*.5f;
+        }
+        clamp();redraw();
+    }
     private float dp(float px){return px*getResources().getDisplayMetrics().density;}
     private float maxX(){return Math.max(0,maxWidth*zoom+dp(20)-getWidth());}
     private float maxY(){return Math.max(0,docHeight*zoom+dp(20)-getHeight());}
@@ -143,7 +155,7 @@ final class TileReader extends View {
     private void changeZoom(float z,float x,float y){
         float min=Math.min(.2f,widthZoom(pageNow()));float nz=Math.max(min,Math.min(16,z));
         if(nz==zoom)return; float ax=(sx+x-xInset())/zoom, ay=(sy+y-yInset())/zoom;
-        zoom=nz;sx=ax*zoom+xInset()-x;sy=ay*zoom+yInset()-y;clamp();
+        fitted=false;zoom=nz;sx=ax*zoom+xInset()-x;sy=ay*zoom+yInset()-y;clamp();
     }
     private void redraw(){postInvalidateOnAnimation();removeCallbacks(settle);if(!scaling)postDelayed(settle,90);}
     void rendered(Request r,Bitmap b){
