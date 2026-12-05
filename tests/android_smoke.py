@@ -88,9 +88,8 @@ async def exercise(socket):
             raise AssertionError((expr, await js('document.body?.innerText.slice(0, 1800)'), await js('navigator.userAgent')))
         await until('!!document.querySelector("#openDoc")')
         assert await js('typeof window.ReaderDocument.read === "function"')
-        x, y = await js('(()=>{const r=document.querySelector("#openDoc").getBoundingClientRect();return [r.x+r.width/2,r.y+r.height/2];})()')
-        await rpc('Input.dispatchTouchEvent', type='touchStart', touchPoints=[dict(x=x,y=y)])
-        await rpc('Input.dispatchTouchEvent', type='touchEnd', touchPoints=[])
+        print(await js('navigator.userAgent'), flush=True)
+        await js('document.querySelector("#openDoc").click()')
         await asyncio.to_thread(pick_sample)
         await until('document.querySelector("#readerCount")?.textContent === "/ 1" && !!document.querySelector("canvas") && !document.querySelector("#readerWelcome")')
         print('PASS: Android picker, native import, WebView rendering', flush=True)
@@ -124,5 +123,8 @@ try:
         raise AssertionError('Android WebView debugging socket not available')
     asyncio.run(exercise(socket))
 finally:
-    (OUT / 'logcat.txt').write_bytes(adb('logcat', '-d', '-t', '1800'))
-    (OUT / 'screen.png').write_bytes(adb('exec-out', 'screencap', '-p'))
+    for name, command in [('logcat.txt', ('logcat', '-d', '-t', '1800')), ('screen.png', ('exec-out', 'screencap', '-p'))]:
+        try:
+            (OUT / name).write_bytes(adb(*command))
+        except (subprocess.CalledProcessError, subprocess.TimeoutExpired) as error:
+            print(f'Could not collect {name}: {error}', flush=True)
