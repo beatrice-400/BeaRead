@@ -62,7 +62,7 @@ def pick_sample():
 
 
 async def exercise(socket):
-    async with connect(socket, max_size=4_000_000) as ws:
+    async with connect(socket, max_size=4_000_000, ping_interval=None) as ws:
         seq = 0
         async def rpc(method, **params):
             nonlocal seq
@@ -89,9 +89,12 @@ async def exercise(socket):
         await until('!!document.querySelector("#openDoc")')
         assert await js('typeof window.ReaderDocument.read === "function"')
         print(await js('navigator.userAgent'), flush=True)
+        await rpc('Page.enable')
+        await rpc('Page.addScriptToEvaluateOnNewDocument', source='delete Promise.withResolvers; delete AbortSignal.any;')
         await js('document.querySelector("#openDoc").click()')
         await asyncio.to_thread(pick_sample)
         await until('document.querySelector("#readerCount")?.textContent === "/ 1" && !!document.querySelector("canvas") && !document.querySelector("#readerWelcome")')
+        assert await js('typeof Promise.withResolvers === "function" && typeof AbortSignal.any === "function"')
         print('PASS: Android picker, native import, WebView rendering', flush=True)
         for button, scale in [('fitWidth','page-width'), ('fitHeight','page-height')]:
             await js(f'document.querySelector("#readerFit").click();document.querySelector("#{button}").click()')

@@ -45,7 +45,7 @@ for module in sorted(assets.rglob('*.mjs')):
                             input=module.read_bytes(), stdout=subprocess.PIPE, check=True)
     module.write_bytes(result.stdout)
 web = assets / 'web'
-for name in ['app.js', 'app.css']:
+for name in ['compat.js', 'app.js', 'app.css']:
     shutil.copyfile(BASE / name, web / name)
 html = web / 'viewer.html'
 text = html.read_text(encoding='utf-8')
@@ -53,4 +53,4 @@ marker = '<script src="viewer.mjs" type="module"></script>'
 assert text.count(marker) == 1
 core = '<script src="../build/pdf.mjs" type="module"></script>'
 assert text.count(core) == 1
-html.write_text(text.replace(core, '').replace(marker, '<link rel="stylesheet" href="app.css">\n<script src="app.js"></script>').replace('connect-src * blob: data:', "connect-src 'self' blob: data:"), encoding='utf-8')
+html.write_text(text.replace(core, '').replace(marker, '<link rel="stylesheet" href="app.css">\n<script src="compat.js"></script>\n<script src="app.js"></script>').replace('connect-src * blob: data:', "connect-src 'self' blob: data:"), encoding='utf-8')
