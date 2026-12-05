@@ -91,7 +91,7 @@ try:
     tap(wait(lambda a:a.get('content-desc','').startswith('Страница ') and a.get('content-desc','').endswith(' из 7')))
     tap(wait(lambda a:a.get('class')=='android.widget.EditText'))
     adb('shell','input','text','3')
-    tap(wait(lambda a:a.get('text')=='Перейти'))
+    tap(wait(lambda a:a.get('text','').casefold()=='перейти'))
     wait(lambda a:a.get('content-desc')=='Страница 3 из 7')
     tap(wait(lambda a:a.get('content-desc')=='На главный экран'))
     wait(lambda a:a.get('content-desc')=='Открыть PDF')
