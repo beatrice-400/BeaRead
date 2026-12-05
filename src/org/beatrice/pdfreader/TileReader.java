@@ -129,7 +129,7 @@ final class TileReader extends View {
         if(e.getActionMasked()==MotionEvent.ACTION_UP||e.getActionMasked()==MotionEvent.ACTION_CANCEL){selectionDrag=false;redraw();}
         return true;
     }
-    @Override public void computeScroll(){if(fling.computeScrollOffset()){sx=fling.getCurrX();sy=fling.getCurrY();postInvalidateOnAnimation();}else if(sharpLevel!=level()&&!scaling)redraw();}
+    @Override public void computeScroll(){if(fling.computeScrollOffset()){sx=fling.getCurrX();sy=fling.getCurrY();postInvalidateOnAnimation();}}
     @Override protected void onSizeChanged(int w,int h,int ow,int oh){if(count()>0){int p=pageNow();post(()->fit(fitHeight,p));}}
     private float dp(float px){return px*getResources().getDisplayMetrics().density;}
     private float maxX(){return Math.max(0,maxWidth*zoom+dp(20)-getWidth());}
