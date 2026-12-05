@@ -43,6 +43,7 @@ try:
     print(adb('install','--no-incremental','-r','dist/PDF-Reader.apk').decode(),flush=True)
     adb('shell','mkdir','-p','/sdcard/Download');adb('push',str(sample),'/sdcard/Download/lect0906.pdf')
     adb('shell','am','broadcast','-a','android.intent.action.MEDIA_SCANNER_SCAN_FILE','-d','file:///sdcard/Download/lect0906.pdf')
+    adb('shell','am','force-stop','com.google.android.apps.nexuslauncher')
     adb('shell','am','start','-W','-n',PKG+'/.ReaderActivity')
     tap(wait(lambda a:a.get('content-desc')=='Открыть PDF'))
     for _ in range(12):
@@ -69,6 +70,9 @@ try:
         (OUT/'zoom.png').write_bytes(adb('exec-out','screencap','-p'))
     except AssertionError as e:
         print(f'Double-tap timing could not be reproduced by adb: {e}',flush=True)
+    nodes=ui()
+    if not any(n.get('content-desc')=='Поиск по тексту' for n in nodes):
+        tap(wait(lambda a:a.get('content-desc','').startswith('Страница PDF.')))
     tap(wait(lambda a:a.get('content-desc')=='Поиск по тексту'))
     tap(wait(lambda a:a.get('class')=='android.widget.EditText'))
     adb('shell','input','text','Quicksort');adb('shell','input','keyevent','4')
