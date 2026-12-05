@@ -20,6 +20,15 @@ def tap(node):
     x,y,x2,y2=map(int,re.findall(r'\d+',node.get('bounds')))
     adb('shell','input','tap',str((x+x2)//2),str((y+y2)//2))
 
+def viewport():
+    return wait(lambda a:a.get('content-desc','').startswith('Страница PDF.')).get('bounds')
+
+def page_pixels(w,h):
+    raw=adb('exec-out','screencap'); header=len(raw)-w*h*4
+    assert header in (12,16), (w,h,len(raw))
+    # Ignore system bars and the overlaid toolbar; compare the middle of the PDF.
+    return raw[header+4*w*(h//3):header+4*w*(2*h//3)]
+
 def wait(pred, tries=14):
     for _ in range(tries):
         for n in ui():
@@ -87,10 +96,16 @@ try:
     assert int.from_bytes(png[16:20],'big')>int.from_bytes(png[20:24],'big')
     assert not any(n.get('text') in ('Открыть','lect0906.pdf') for n in ui())
     w,h=int.from_bytes(png[16:20],'big'),int.from_bytes(png[20:24],'big')
+    bounds=viewport()
+    pixels=page_pixels(w,h)
     adb('shell','input','tap',str(w//2),str(h//2));time.sleep(.6)
     assert not any(n.get('content-desc')=='На главный экран' for n in ui())
+    assert viewport()==bounds, 'Hiding toolbar resized or moved the document viewport'
+    assert page_pixels(w,h)==pixels, 'Hiding toolbar shifted or scaled the PDF'
     adb('shell','input','tap',str(w//2),str(h//2))
     wait(lambda a:a.get('content-desc')=='На главный экран')
+    assert viewport()==bounds, 'Showing toolbar resized or moved the document viewport'
+    assert page_pixels(w,h)==pixels, 'Showing toolbar shifted or scaled the PDF'
     tap(wait(lambda a:a.get('content-desc')=='Повернуть экран'))
     for _ in range(20):
         frame=adb('exec-out','screencap','-p')
@@ -108,6 +123,7 @@ try:
     wait(lambda a:a.get('content-desc')=='Открыть PDF')
     adb('shell','am','force-stop',PKG)
     adb('shell','am','start','-W','-n',PKG+'/.ReaderActivity')
+    wait(lambda a:a.get('text')=='Страница 3')
     tap(wait(lambda a:a.get('text','').startswith('lect0906.pdf')))
     wait(lambda a:a.get('content-desc')=='Страница 3 из 7')
     print('PASS: landscape, hide/show toolbar, home, persistent recent PDF and page',flush=True)

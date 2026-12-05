@@ -27,7 +27,8 @@ public final class ReaderActivity extends Activity implements TileReader.Host {
     private HandlerThread renderThread;
     private Handler work;
     private TileReader view;
-    private LinearLayout root, toolbar, findbar, recentList;
+    private LinearLayout root, toolbar, findbar, recentList, controls;
+    private FrameLayout reader;
     private View home;
     private TextView pages, result;
     private ProgressBar progress;
@@ -52,6 +53,10 @@ public final class ReaderActivity extends Activity implements TileReader.Host {
         recents=new RecentPdfs(this,getPreferences(0));
         getWindow().setStatusBarColor(BG);getWindow().setNavigationBarColor(BG);
         root=new LinearLayout(this);root.setOrientation(LinearLayout.VERTICAL);root.setBackgroundColor(BG);
+        reader=new FrameLayout(this);root.addView(reader,new LinearLayout.LayoutParams(-1,0,1));
+        view=new TileReader(this,this);reader.addView(view,new FrameLayout.LayoutParams(-1,-1));
+        controls=new LinearLayout(this);controls.setOrientation(LinearLayout.VERTICAL);controls.setBackgroundColor(BG);
+        controls.setElevation(dp(4));reader.addView(controls,new FrameLayout.LayoutParams(-1,-2,Gravity.TOP));
         toolbar=row();icon(ControlIcon.Kind.BACK,"На главный экран",v->showHome());
         pages=label("",13);pages.setGravity(Gravity.CENTER);toolbar.addView(pages,new LinearLayout.LayoutParams(0,dp(48),1));pages.setOnClickListener(v->jumpDialog());
         icon(ControlIcon.Kind.SEARCH,"Поиск по тексту",v->toggleFind());
@@ -59,7 +64,6 @@ public final class ReaderActivity extends Activity implements TileReader.Host {
         icon(ControlIcon.Kind.HEIGHT,"По высоте",v->view.fit(true,view.pageNow()));
         icon(ControlIcon.Kind.ROTATE,"Повернуть экран",v->rotate());
         buildSearch();
-        view=new TileReader(this,this);root.addView(view,new LinearLayout.LayoutParams(-1,0,1));
         view.setContentDescription("Страница PDF. Нажми, чтобы показать или скрыть панель");
         progress=new ProgressBar(this);LinearLayout.LayoutParams pp=new LinearLayout.LayoutParams(dp(28),dp(28));pp.gravity=Gravity.CENTER_HORIZONTAL;root.addView(progress,pp);progress.setVisibility(View.GONE);
         buildHome();
@@ -75,7 +79,7 @@ public final class ReaderActivity extends Activity implements TileReader.Host {
     }
     @Override protected void onSaveInstanceState(Bundle state){super.onSaveInstanceState(state);if(current!=null)state.putString("reading",current.id);}
     private int dp(float n){return Math.round(n*getResources().getDisplayMetrics().density);}
-    private LinearLayout row(){LinearLayout l=new LinearLayout(this);l.setGravity(Gravity.CENTER_VERTICAL);root.addView(l,new LinearLayout.LayoutParams(-1,-2));return l;}
+    private LinearLayout row(){LinearLayout l=new LinearLayout(this);l.setGravity(Gravity.CENTER_VERTICAL);l.setClickable(true);controls.addView(l,new LinearLayout.LayoutParams(-1,-2));return l;}
     private TextView label(String s,int size){TextView t=new TextView(this);t.setText(s);t.setTextSize(size);t.setTextColor(FG);return t;}
     private Button button(LinearLayout parent,String text,String description,View.OnClickListener click){
         Button b=new Button(this,null,android.R.attr.borderlessButtonStyle);b.setAllCaps(false);b.setText(text);b.setTextColor(FG);b.setTextSize(15);b.setMinWidth(dp(44));b.setMinimumWidth(dp(44));b.setPadding(dp(9),0,dp(9),0);b.setContentDescription(description);b.setOnClickListener(click);parent.addView(b,new LinearLayout.LayoutParams(-2,dp(52)));return b;
@@ -86,10 +90,23 @@ public final class ReaderActivity extends Activity implements TileReader.Host {
     private void buildHome(){
         LinearLayout panel=new LinearLayout(this);panel.setOrientation(LinearLayout.VERTICAL);panel.setPadding(dp(20),dp(16),dp(20),dp(8));home=panel;root.addView(home,new LinearLayout.LayoutParams(-1,0,1));
         LinearLayout header=new LinearLayout(this);header.setGravity(Gravity.CENTER_VERTICAL);panel.addView(header,new LinearLayout.LayoutParams(-1,-2));
-        TextView heading=label("Недавние PDF",22);header.addView(heading,new LinearLayout.LayoutParams(0,-2,1));
-        Button open=button(header,"Открыть","Открыть PDF",v->pick());open.setTextColor(0xffa9ccff);
-        ScrollView scroll=new ScrollView(this);panel.addView(scroll,new LinearLayout.LayoutParams(-1,0,1));
+        TextView heading=label("Недавние PDF",24);heading.setTypeface(Typeface.create("sans-serif-medium",Typeface.NORMAL));header.addView(heading,new LinearLayout.LayoutParams(0,-2,1));
+        Button open=button(header,"+  Открыть","Открыть PDF",v->pick());open.setTextColor(0xff12243e);open.setPadding(dp(16),0,dp(16),0);open.setLayoutParams(new LinearLayout.LayoutParams(-2,dp(48)));open.setBackground(cardBackground(0xffa9ccff,24,true));
+        ScrollView scroll=new ScrollView(this);LinearLayout.LayoutParams scrollParams=new LinearLayout.LayoutParams(-1,0,1);scrollParams.topMargin=dp(16);panel.addView(scroll,scrollParams);
         recentList=new LinearLayout(this);recentList.setOrientation(LinearLayout.VERTICAL);scroll.addView(recentList);
+    }
+    private android.graphics.drawable.Drawable cardBackground(int color,int radius,boolean ripple){
+        android.graphics.drawable.GradientDrawable shape=new android.graphics.drawable.GradientDrawable();shape.setColor(color);shape.setCornerRadius(dp(radius));
+        return ripple?new android.graphics.drawable.RippleDrawable(android.content.res.ColorStateList.valueOf(0x337caeff),shape,null):shape;
+    }
+    private View recentCard(RecentPdfs.Entry e){
+        LinearLayout card=new LinearLayout(this);card.setGravity(Gravity.CENTER_VERTICAL);card.setPadding(dp(12),dp(12),dp(12),dp(12));card.setBackground(cardBackground(0xff222e42,16,true));
+        TextView badge=label("PDF",11);badge.setTypeface(Typeface.DEFAULT_BOLD);badge.setGravity(Gravity.CENTER);badge.setTextColor(0xffb9d8ff);badge.setBackground(cardBackground(0xff344b6d,11,false));card.addView(badge,new LinearLayout.LayoutParams(dp(48),dp(48)));badge.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+        LinearLayout details=new LinearLayout(this);details.setOrientation(LinearLayout.VERTICAL);LinearLayout.LayoutParams detailLayout=new LinearLayout.LayoutParams(0,-2,1);detailLayout.setMarginStart(dp(12));card.addView(details,detailLayout);
+        TextView title=label(e.name,16);title.setTypeface(Typeface.create("sans-serif-medium",Typeface.NORMAL));title.setMaxLines(2);title.setEllipsize(TextUtils.TruncateAt.END);details.addView(title);
+        TextView page=label("Страница "+(e.page+1),13);page.setTextColor(0xffaebed6);page.setPadding(0,dp(3),0,0);details.addView(page);
+        TextView arrow=label("›",24);arrow.setTextColor(0xffaebed6);arrow.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);arrow.setPadding(dp(8),0,0,0);card.addView(arrow);
+        card.setFocusable(true);card.setOnClickListener(v->openRecent(e));return card;
     }
     private void showHome(){
         if(opening)return;
@@ -97,18 +114,18 @@ public final class ReaderActivity extends Activity implements TileReader.Host {
             current=null;++session;++selectionToken;hideFind();view.document(new float[0],new float[0],0);
             work.post(()->{if(doc!=null){doc.close();doc=null;}});
         }
-        toolbar.setVisibility(View.GONE);findbar.setVisibility(View.GONE);view.setVisibility(View.GONE);home.setVisibility(View.VISIBLE);
+        reader.setVisibility(View.GONE);home.setVisibility(View.VISIBLE);
         recentList.removeAllViews();
         if(recents.entries.isEmpty()){TextView empty=label("Открытые документы появятся здесь",15);empty.setPadding(0,dp(20),0,0);recentList.addView(empty);}
         for(RecentPdfs.Entry e:recents.entries){
-            TextView item=label(e.name+"\nСтраница "+(e.page+1),16);item.setMaxLines(3);item.setEllipsize(TextUtils.TruncateAt.END);item.setGravity(Gravity.CENTER_VERTICAL);item.setPadding(dp(8),dp(10),dp(8),dp(10));item.setMinHeight(dp(62));item.setBackgroundResource(android.R.drawable.list_selector_background);item.setOnClickListener(v->openRecent(e));recentList.addView(item,new LinearLayout.LayoutParams(-1,-2));
+            LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(-1,-2);lp.bottomMargin=dp(8);recentList.addView(recentCard(e),lp);
         }
     }
     private void openRecent(RecentPdfs.Entry e){if(!opening)open(recents.file(e.id),e.id,e.name,e.page,null,false);}
     @Override public void toggleControls(){
-        boolean showing=toolbar.getVisibility()==View.VISIBLE;
+        boolean showing=controls.getVisibility()==View.VISIBLE;
         if(showing&&findbar.getVisibility()==View.VISIBLE)hideFind();
-        toolbar.setVisibility(showing?View.GONE:View.VISIBLE);
+        controls.setVisibility(showing?View.GONE:View.VISIBLE);
     }
     @Override public void onBackPressed(){if(findbar.getVisibility()==View.VISIBLE)hideFind();else if(current!=null)showHome();else super.onBackPressed();}
     private void buildSearch(){
@@ -160,7 +177,7 @@ public final class ReaderActivity extends Activity implements TileReader.Host {
                 if(fresh)android.system.Os.rename(file.getAbsolutePath(),recents.file(id).getAbsolutePath());
                 int active=++session; searchToken++;selectionToken++;
                 if(doc!=null)doc.close();doc=next;next=null;loggedLevel=0;
-                ui.post(()->{if(closed||active!=session)return;opening=false;busy(false);title=filename;current=recents.opened(id,filename,start);hideFind();home.setVisibility(View.GONE);toolbar.setVisibility(View.VISIBLE);view.setVisibility(View.VISIBLE);view.document(w,h,start);});
+                ui.post(()->{if(closed||active!=session)return;opening=false;busy(false);title=filename;current=recents.opened(id,filename,start);hideFind();home.setVisibility(View.GONE);controls.setVisibility(View.VISIBLE);reader.setVisibility(View.VISIBLE);view.document(w,h,start);});
                 loadDimensions(active,0,count);
             }catch(Exception | LinkageError e){
                 android.util.Log.e("NativeReader","Open failed",e);
