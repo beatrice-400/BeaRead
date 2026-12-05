@@ -29,7 +29,7 @@ def wait(pred, tries=14):
 
 def wait_tile(old=0):
     for _ in range(24):
-        logs=adb('logcat','-d','-s','NativeReader').decode(errors='replace')
+        logs=adb('logcat','-d','-v','brief','NativeReader:I','*:S').decode(errors='replace')
         levels=[int(v) for v in re.findall(r'Sharp tile level=(\d+)',logs)]
         if levels and max(levels)>old: return max(levels)
         time.sleep(.4)
@@ -48,7 +48,11 @@ try:
     for _ in range(12):
         nodes=ui()
         f=next((n for n in nodes if n.get('text')=='lect0906.pdf'),None)
-        if f is not None: tap(f);break
+        if f is not None:
+            tap(f)
+            time.sleep(1)
+            if any(n.get('content-desc')=='Страница 1 из 7' for n in ui()): break
+            continue
         d=next((n for n in nodes if n.get('text')=='Downloads' and n.get('resource-id','').endswith('/title')),None)
         if d is None: d=next((n for n in nodes if 'roots' in n.get('content-desc','').lower() or n.get('content-desc')=='Open navigation drawer'),None)
         if d is not None:tap(d)

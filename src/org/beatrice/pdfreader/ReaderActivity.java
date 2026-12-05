@@ -149,7 +149,7 @@ public final class ReaderActivity extends Activity implements TileReader.Host {
             try(PdfPage p=doc.openPage(r.page)){
                 bitmap=Bitmap.createBitmap(r.w,r.h,Bitmap.Config.ARGB_8888);bitmap.eraseColor(Color.WHITE);
                 p.renderPageBitmap(bitmap,-r.x,-r.y,r.fullW,r.fullH,true,false,Color.WHITE,Color.WHITE);
-                if(r.level>loggedLevel&&(getApplicationInfo().flags&android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE)!=0){loggedLevel=r.level;android.util.Log.i("NativeReader","Sharp tile level="+r.level);}
+                if(r.level>loggedLevel){loggedLevel=r.level;android.util.Log.i("NativeReader","Sharp tile level="+r.level);}
             }catch(RuntimeException | OutOfMemoryError e){android.util.Log.e("NativeReader","Tile failed",e);if(bitmap!=null)bitmap.recycle();bitmap=null;}
             Bitmap rendered=bitmap;ui.post(()->{if(active==session&&!closed)view.rendered(r,rendered);else if(rendered!=null)rendered.recycle();});
         });

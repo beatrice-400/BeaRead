@@ -1,9 +1,13 @@
 # PDF Reader for Android
 
-Offline reader for Android with an up-to-date Android System WebView. Open a PDF from the Android picker or with **Open with**. Pinch to zoom; use the view menu to fit the page to width or height, or switch portrait/landscape. Tap the magnifying glass to find text, and long-press selectable text to select or copy. Image-only scans need a text layer (OCR is not included). The app keeps a private local copy of the last opened PDF and passes its bytes directly to the bundled renderer, without a local web server.
+An offline native PDF reader. It does not use WebView or need Android System WebView updates. Open via the system file picker or Android's “Open with”. Pinch or double-tap to zoom, tap the page counter to jump, and use the view menu to fit width/height or rotate. Long-press PDF text to select a word, drag the blue handle to extend it, and use Copy. Search and selection require a text layer; this app does not perform OCR.
+
+## Rendering
+
+The UI thread moves a continuous viewport over pages and composites cached bitmaps. The PDF worker renders a cheap preview and then visible 384 px ARGB tiles from the original PDF at the viewport's device-pixel scale. Pinching transforms the existing content around the gesture centroid; after it settles, new tiles replace the interim preview. Raster memory is bounded by an LRU cache; page measurements and text search yield between batches so tile work can take priority.
+
+Architecture references: [Android PDF viewer and partial rendering](https://developer.android.com/develop/ui/views/layout/pdf/pdf-viewer), [AndroidX PdfView tiling](https://android.googlesource.com/platform/frameworks/support/+/8578700434669fa31500dbf4ac15ea1ade31684f/pdf/pdf-viewer/src/main/kotlin/androidx/pdf/view/PdfView.kt), [PdfiumAndroidKt](https://github.com/johngray1965/PdfiumAndroidKt). AndroidX PDF requires a sufficiently recent SDK extension; the bundled, pinned PDFium dependency also provides text geometry on Android 7.0+ without that extension.
 
 ## Build
 
-On Linux, set `JAVA_HOME` to JDK 17, `ANDROID_JAR` to the Android API 36 `android.jar`, and `BUILD_TOOLS` to Android SDK Build Tools 34.0.0. Run `bash build.sh` with Python 3 available. The first build downloads a pinned, checksum-verified legacy distribution of [Mozilla PDF.js](https://github.com/mozilla/pdf.js), which is bundled with its license. The app itself does not request network permission. Output: `dist/PDF-Reader.apk`, signed with the local debug key.
-
-The Android CI test exercises the system picker, document rendering, fit controls, search, text selection, and landscape in Android WebView on an emulator. Debug inspection is enabled only for test builds.
+Linux, JDK 21, Android API 36 SDK, Android SDK Build Tools, and Python 3. Set `JAVA_HOME`, `ANDROID_JAR`, and `BUILD_TOOLS` and run `bash build.sh`. Maven dependencies and D8 are downloaded and checksum-verified. The output is `dist/PDF-Reader.apk`. The GitHub preview APK is signed with the existing local key; this is not a Play Store build. CI opens the seven-page CMU lecture `lect0906.pdf` in the Android file picker and exercises native rendering and document controls.
