@@ -107,6 +107,7 @@ async def exercise(socket):
 try:
     p = OUT / 'Reader-smoke.pdf'; sample(p)
     adb('install', '-r', 'dist/PDF-Reader.apk', capture=False)
+    adb('shell', 'mkdir', '-p', '/sdcard/Download')
     adb('push', str(p), '/sdcard/Download/Reader-smoke.pdf', capture=False)
     adb('shell', 'am', 'broadcast', '-a', 'android.intent.action.MEDIA_SCANNER_SCAN_FILE', '-d', 'file:///sdcard/Download/Reader-smoke.pdf')
     adb('shell', 'am', 'start', '-W', '-n', PKG + '/.ReaderActivity', capture=False)
