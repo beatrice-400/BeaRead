@@ -10,7 +10,7 @@ document.addEventListener("webviewerloaded", () => {
   if (options) options.set("defaultUrl", "");
   options?.set("enablePermissions", true);
 });
-document.addEventListener("DOMContentLoaded", () => {
+document.addEventListener("DOMContentLoaded", async () => {
   const toolbar = el("toolbarViewer");
   const bar = document.createElement("div");
   bar.id = "readerBar";
@@ -56,8 +56,14 @@ document.addEventListener("DOMContentLoaded", () => {
     status.textContent = `Не удалось открыть PDF (${code}).${reason ? " " + reason.slice(0, 180) : ""}`;
   };
   if (source) setTimeout(() => { if (!rendered && status.textContent === "Открываю PDF…") status.textContent = "PDF всё ещё загружается…"; }, 8000);
-  app = window.PDFViewerApplication;
-  if (!app) { if (source) failed("VIEWER"); return; }
+  try {
+    await import("../build/pdf.mjs");
+    ({ PDFViewerApplication: app } = await import("./viewer.mjs"));
+  } catch (error) {
+    const webView = navigator.userAgent.match(/Chrome\/([\d.]+)/)?.[1];
+    failed("VIEWER", [error?.message, webView && `WebView ${webView}`].filter(Boolean).join(" · "));
+    return;
+  }
   app.initializedPromise.then(async () => {
     const loaded = () => {
       const total = app.pdfViewer.pagesCount;

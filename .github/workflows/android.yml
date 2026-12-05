@@ -6,6 +6,10 @@ permissions:
   contents: read
 jobs:
   android:
+    strategy:
+      fail-fast: false
+      matrix:
+        api: [31, 35]
     runs-on: ubuntu-latest
     timeout-minutes: 24
     steps:
@@ -30,7 +34,7 @@ jobs:
       - name: Open a PDF on Android and verify the reader
         uses: reactivecircus/android-emulator-runner@v2
         with:
-          api-level: 35
+          api-level: ${{ matrix.api }}
           target: google_apis
           arch: x86_64
           emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim
@@ -39,6 +43,6 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: android-smoke-output
+          name: android-smoke-output-${{ matrix.api }}
           path: build/android-test/
           if-no-files-found: ignore
