@@ -29,6 +29,11 @@ def page_pixels(w,h):
     # Ignore system bars and the overlaid toolbar; compare the middle of the PDF.
     return raw[header+4*w*(h//3):header+4*w*(2*h//3)]
 
+def assert_page_fixed(before,after):
+    # Permit tiny GPU raster differences without accepting a one-pixel page shift.
+    delta=sum(abs(a-b) for a,b in zip(before,after))/len(before)
+    assert delta<.15, f'PDF moved or scaled (mean channel delta {delta:.4f})'
+
 def wait(pred, tries=14):
     for _ in range(tries):
         for n in ui():
@@ -101,11 +106,11 @@ try:
     adb('shell','input','tap',str(w//2),str(h//2));time.sleep(.6)
     assert not any(n.get('content-desc')=='На главный экран' for n in ui())
     assert viewport()==bounds, 'Hiding toolbar resized or moved the document viewport'
-    assert page_pixels(w,h)==pixels, 'Hiding toolbar shifted or scaled the PDF'
+    assert_page_fixed(pixels,page_pixels(w,h))
     adb('shell','input','tap',str(w//2),str(h//2))
     wait(lambda a:a.get('content-desc')=='На главный экран')
     assert viewport()==bounds, 'Showing toolbar resized or moved the document viewport'
-    assert page_pixels(w,h)==pixels, 'Showing toolbar shifted or scaled the PDF'
+    assert_page_fixed(pixels,page_pixels(w,h))
     tap(wait(lambda a:a.get('content-desc')=='Повернуть экран'))
     for _ in range(20):
         frame=adb('exec-out','screencap','-p')
@@ -124,6 +129,7 @@ try:
     adb('shell','am','force-stop',PKG)
     adb('shell','am','start','-W','-n',PKG+'/.ReaderActivity')
     wait(lambda a:a.get('text')=='Страница 3')
+    (OUT/'home.png').write_bytes(adb('exec-out','screencap','-p'))
     tap(wait(lambda a:a.get('text','').startswith('lect0906.pdf')))
     wait(lambda a:a.get('content-desc')=='Страница 3 из 7')
     print('PASS: landscape, hide/show toolbar, home, persistent recent PDF and page',flush=True)
