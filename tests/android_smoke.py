@@ -91,10 +91,17 @@ try:
     assert not any(n.get('content-desc')=='На главный экран' for n in ui())
     adb('shell','input','tap',str(w//2),str(h//2))
     wait(lambda a:a.get('content-desc')=='На главный экран')
+    tap(wait(lambda a:a.get('content-desc')=='Повернуть экран'))
+    for _ in range(20):
+        frame=adb('exec-out','screencap','-p')
+        if int.from_bytes(frame[16:20],'big')<int.from_bytes(frame[20:24],'big'):break
+        time.sleep(.3)
+    else: raise AssertionError('Rotation back to portrait failed')
     tap(wait(lambda a:a.get('content-desc')=='По ширине'))
     tap(wait(lambda a:a.get('content-desc','').startswith('Страница ') and a.get('content-desc','').endswith(' из 7')))
     tap(wait(lambda a:a.get('class')=='android.widget.EditText'))
     adb('shell','input','text','3')
+    adb('shell','input','keyevent','4')
     tap(wait(lambda a:a.get('text','').casefold()=='перейти'))
     wait(lambda a:a.get('content-desc')=='Страница 3 из 7')
     tap(wait(lambda a:a.get('content-desc')=='На главный экран'))
