@@ -17,7 +17,7 @@ jobs:
       - uses: actions/setup-java@v5
         with:
           distribution: temurin
-          java-version: '17'
+          java-version: '21'
       - uses: android-actions/setup-android@v3
         with:
           packages: platform-tools
@@ -26,8 +26,7 @@ jobs:
         run: |
           sdkmanager 'platforms;android-36' 'build-tools;34.0.0'
           READER_DEBUG=1 ANDROID_JAR="$ANDROID_HOME/platforms/android-36/android.jar" BUILD_TOOLS="$ANDROID_HOME/build-tools/34.0.0" bash build.sh
-          python3 -m venv /tmp/reader-tests
-          /tmp/reader-tests/bin/pip install 'websockets==15.0.1'
+
       - name: Enable KVM
         run: |
           sudo chmod a+rw /dev/kvm
@@ -39,7 +38,7 @@ jobs:
           arch: x86_64
           emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim
           disable-animations: true
-          script: /tmp/reader-tests/bin/python tests/android_smoke.py
+          script: python3 tests/android_smoke.py
       - uses: actions/upload-artifact@v4
         if: always()
         with:

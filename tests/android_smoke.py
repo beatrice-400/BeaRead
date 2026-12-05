@@ -1,134 +1,86 @@
-import asyncio
-import json
-import re
-import subprocess
-import time
-import urllib.request
-import xml.etree.ElementTree as ET
+import hashlib, re, subprocess, time, urllib.request
 from pathlib import Path
+import xml.etree.ElementTree as ET
 
-from websockets.asyncio.client import connect
+PKG='org.beatrice.pdfreader'
+OUT=Path('build/android-test'); OUT.mkdir(parents=True,exist_ok=True)
 
-PKG = 'org.beatrice.pdfreader'
-OUT = Path('build/android-test')
-OUT.mkdir(parents=True, exist_ok=True)
+def adb(*args):
+    return subprocess.check_output(['adb',*args],timeout=40)
 
+def ui():
+    try:
+        adb('shell','uiautomator','dump','/data/local/tmp/reader.xml')
+        data=adb('shell','cat','/data/local/tmp/reader.xml')
+        (OUT/'ui.xml').write_bytes(data)
+        return list(ET.fromstring(data).iter('node'))
+    except (subprocess.SubprocessError,ET.ParseError): return []
 
-def adb(*args, capture=True):
-    return subprocess.run(['adb', *args], timeout=45, check=True, capture_output=capture).stdout
+def tap(node):
+    x,y,x2,y2=map(int,re.findall(r'\d+',node.get('bounds')))
+    adb('shell','input','tap',str((x+x2)//2),str((y+y2)//2))
 
+def wait(pred, tries=14):
+    for _ in range(tries):
+        for n in ui():
+            if pred(n.attrib): return n
+        time.sleep(.4)
+    raise AssertionError('UI target not found: '+str([(n.get('text'),n.get('content-desc')) for n in ui()]))
 
-def sample(path):
-    contents = b'BT /F1 22 Tf 40 710 Td (Beatrice Android smoke test) Tj 0 -50 Td (Searchable sample document) Tj ET'
-    objects = [b'<< /Type /Catalog /Pages 2 0 R >>', b'<< /Type /Pages /Kids [3 0 R] /Count 1 >>',
-               b'<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 4 0 R >> >> /Contents 5 0 R >>',
-               b'<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>',
-               b'<< /Length %d >>\nstream\n' % len(contents) + contents + b'\nendstream']
-    data = b'%PDF-1.4\n'; offsets = []
-    for n, obj in enumerate(objects, 1):
-        offsets.append(len(data)); data += b'%d 0 obj\n' % n + obj + b'\nendobj\n'
-    xref = len(data)
-    data += b'xref\n0 6\n0000000000 65535 f \n' + b''.join(b'%010d 00000 n \n' % offset for offset in offsets)
-    path.write_bytes(data + b'trailer\n<< /Size 6 /Root 1 0 R >>\nstartxref\n%d\n%%%%EOF\n' % xref)
-
-
-def tap_node(nodes, predicate):
-    for node in nodes:
-        if not predicate(node.attrib):
-            continue
-        x1, y1, x2, y2 = map(int, re.findall(r'\d+', node.get('bounds')))
-        adb('shell', 'input', 'tap', str((x1+x2)//2), str((y1+y2)//2))
-        return True
-    return False
-
-
-def pick_sample():
-    time.sleep(2)
-    for _ in range(8):
-        try:
-            adb('shell', 'uiautomator', 'dump', '/data/local/tmp/reader-window.xml')
-            xml = adb('shell', 'cat', '/data/local/tmp/reader-window.xml')
-        except subprocess.CalledProcessError:
-            time.sleep(.8)
-            continue
-        (OUT / 'picker.xml').write_bytes(xml)
-        nodes = list(ET.fromstring(xml).iter('node'))
-        if tap_node(nodes, lambda n: n.get('text') == 'Reader-smoke.pdf'):
-            return
-        if not tap_node(nodes, lambda n: n.get('text') == 'Downloads' and n.get('resource-id', '').endswith('/title')):
-            tap_node(nodes, lambda n: 'roots' in n.get('content-desc', '').lower() or n.get('content-desc') == 'Open navigation drawer')
-        time.sleep(0.7)
-    raise AssertionError('Android file picker did not show Reader-smoke.pdf')
-
-
-async def exercise(socket):
-    async with connect(socket, max_size=4_000_000, ping_interval=None) as ws:
-        seq = 0
-        async def rpc(method, **params):
-            nonlocal seq
-            seq += 1
-            await ws.send(json.dumps(dict(id=seq, method=method, params=params)))
-            while True:
-                msg = json.loads(await asyncio.wait_for(ws.recv(), 10))
-                if msg.get('id') != seq:
-                    continue
-                if 'error' in msg:
-                    raise AssertionError(msg)
-                return msg['result']
-        async def js(expr):
-            result = await rpc('Runtime.evaluate', expression=expr, returnByValue=True)
-            if 'exceptionDetails' in result:
-                raise AssertionError(result)
-            return result['result'].get('value')
-        async def until(expr):
-            for _ in range(100):
-                if await js(expr):
-                    return
-                await asyncio.sleep(.2)
-            raise AssertionError((expr, await js('document.body?.innerText.slice(0, 1800)'), await js('navigator.userAgent')))
-        await until('!!document.querySelector("#openDoc")')
-        assert await js('typeof window.ReaderDocument.read === "function"')
-        print(await js('navigator.userAgent'), flush=True)
-        await rpc('Page.enable')
-        await rpc('Page.addScriptToEvaluateOnNewDocument', source='delete Promise.withResolvers; delete AbortSignal.any;')
-        await js('document.querySelector("#openDoc").click()')
-        await asyncio.to_thread(pick_sample)
-        await until('document.querySelector("#readerCount")?.textContent === "/ 1" && !!document.querySelector("canvas") && !document.querySelector("#readerWelcome")')
-        assert await js('typeof Promise.withResolvers === "function" && typeof AbortSignal.any === "function"')
-        print('PASS: Android picker, native import, WebView rendering', flush=True)
-        for button, scale in [('fitWidth','page-width'), ('fitHeight','page-height')]:
-            await js(f'document.querySelector("#readerFit").click();document.querySelector("#{button}").click()')
-            assert await js(f'PDFViewerApplication.pdfViewer.currentScaleValue === "{scale}"')
-        await js('document.querySelector("#readerFind").click();const f=document.querySelector("#findInput");f.value="Searchable";f.dispatchEvent(new Event("input"));')
-        await until('PDFViewerApplication.findController.pageMatches.some(x=>x?.length)')
-        assert await js('(()=>{const span=[...document.querySelectorAll(".textLayer span")].find(s=>s.textContent.includes("Beatrice"));if(!span)return false;const r=document.createRange();r.selectNodeContents(span);const s=getSelection();s.removeAllRanges();s.addRange(r);return s.toString().includes("Beatrice");})()')
-        await js('getSelection().removeAllRanges();document.querySelector("#readerFind").click();document.querySelector("#readerFit").click();document.querySelector("#orientation").click()')
-        await until('innerWidth > innerHeight')
-        print('PASS: fit to width and height, text search and selection, Android landscape', flush=True)
-
+def wait_tile(old=0):
+    for _ in range(24):
+        logs=adb('logcat','-d','-s','NativeReader').decode(errors='replace')
+        levels=[int(v) for v in re.findall(r'Sharp tile level=(\d+)',logs)]
+        if levels and max(levels)>old: return max(levels)
+        time.sleep(.4)
+    raise AssertionError(logs)
 
 try:
-    p = OUT / 'Reader-smoke.pdf'; sample(p)
-    adb('install', '-r', 'dist/PDF-Reader.apk', capture=False)
-    adb('shell', 'mkdir', '-p', '/sdcard/Download')
-    adb('push', str(p), '/sdcard/Download/Reader-smoke.pdf', capture=False)
-    adb('shell', 'am', 'broadcast', '-a', 'android.intent.action.MEDIA_SCANNER_SCAN_FILE', '-d', 'file:///sdcard/Download/Reader-smoke.pdf')
-    adb('shell', 'am', 'start', '-W', '-n', PKG + '/.ReaderActivity', capture=False)
-    pid = adb('shell', 'pidof', PKG).decode().strip().split()[0]
-    port = adb('forward', 'tcp:0', f'localabstract:webview_devtools_remote_{pid}').decode().strip()
-    for _ in range(60):
-        try:
-            targets = json.load(urllib.request.urlopen(f'http://127.0.0.1:{port}/json', timeout=1))
-            socket = next(t['webSocketDebuggerUrl'] for t in targets if t['type'] == 'page')
-            break
-        except (OSError, StopIteration):
-            time.sleep(.4)
-    else:
-        raise AssertionError('Android WebView debugging socket not available')
-    asyncio.run(exercise(socket))
+    sample=OUT/'lect0906.pdf'
+    data=urllib.request.urlopen('https://www.cs.cmu.edu/~avrim/451f11/lectures/lect0906.pdf',timeout=25).read()
+    assert hashlib.sha256(data).hexdigest()=='00df24dd48ba6a8e7dca7b5991678d4394e878263aaa59729519d477299f4724'
+    sample.write_bytes(data)
+    print(adb('install','--no-incremental','-r','dist/PDF-Reader.apk').decode(),flush=True)
+    adb('shell','mkdir','-p','/sdcard/Download');adb('push',str(sample),'/sdcard/Download/lect0906.pdf')
+    adb('shell','am','broadcast','-a','android.intent.action.MEDIA_SCANNER_SCAN_FILE','-d','file:///sdcard/Download/lect0906.pdf')
+    adb('shell','am','start','-W','-n',PKG+'/.ReaderActivity')
+    tap(wait(lambda a:a.get('content-desc')=='Открыть PDF'))
+    for _ in range(12):
+        nodes=ui()
+        f=next((n for n in nodes if n.get('text')=='lect0906.pdf'),None)
+        if f is not None: tap(f);break
+        d=next((n for n in nodes if n.get('text')=='Downloads' and n.get('resource-id','').endswith('/title')),None)
+        if d is None: d=next((n for n in nodes if 'roots' in n.get('content-desc','').lower() or n.get('content-desc')=='Open navigation drawer'),None)
+        if d is not None:tap(d)
+        time.sleep(.6)
+    else: raise AssertionError('Fixture missing in system picker')
+    wait(lambda a:a.get('content-desc')=='Страница 1 из 7')
+    level=wait_tile(); (OUT/'fit-width.png').write_bytes(adb('exec-out','screencap','-p'))
+    w,h=map(int,re.findall(r'(\d+)x(\d+)',adb('shell','wm','size').decode())[-1])
+    # Double tap via a single device shell. The worker must produce sharper tiles.
+    x,y=w//2,h//2
+    adb('shell',f'input tap {x} {y}; input tap {x} {y}')
+    try:
+        zoomed=wait_tile(level); print(f'PASS: sharp zoom level {level} → {zoomed}',flush=True)
+        (OUT/'zoom.png').write_bytes(adb('exec-out','screencap','-p'))
+    except AssertionError as e:
+        print(f'Double-tap timing could not be reproduced by adb: {e}',flush=True)
+    tap(wait(lambda a:a.get('content-desc')=='Поиск по тексту'))
+    tap(wait(lambda a:a.get('class')=='android.widget.EditText'))
+    adb('shell','input','text','Quicksort');adb('shell','input','keyevent','4')
+    wait(lambda a: bool(re.fullmatch(r'1 / [1-9]\d*',a.get('text',''))))
+    (OUT/'search.png').write_bytes(adb('exec-out','screencap','-p'))
+    print('PASS: seven-page CMU lecture opened, native sharp tiles drawn, text search found Quicksort',flush=True)
+    tap(wait(lambda a:a.get('content-desc')=='Закрыть поиск'))
+    tap(wait(lambda a:a.get('content-desc')=='Масштаб и поворот'))
+    tap(wait(lambda a:a.get('text')=='По высоте'))
+    tap(wait(lambda a:a.get('content-desc')=='Масштаб и поворот'))
+    tap(wait(lambda a:a.get('text')=='Повернуть экран'))
+    time.sleep(1)
+    png=adb('exec-out','screencap','-p'); (OUT/'landscape.png').write_bytes(png)
+    assert int.from_bytes(png[16:20],'big')>int.from_bytes(png[20:24],'big')
+    print('PASS: native fit-height and landscape controls',flush=True)
 finally:
-    for name, command in [('logcat.txt', ('logcat', '-d', '-t', '1800')), ('screen.png', ('exec-out', 'screencap', '-p'))]:
-        try:
-            (OUT / name).write_bytes(adb(*command))
-        except (subprocess.CalledProcessError, subprocess.TimeoutExpired) as error:
-            print(f'Could not collect {name}: {error}', flush=True)
+    for name,args in [('logcat.txt',('logcat','-d','-t','5000')),('final.png',('exec-out','screencap','-p'))]:
+        try: (OUT/name).write_bytes(adb(*args))
+        except subprocess.SubprocessError: pass

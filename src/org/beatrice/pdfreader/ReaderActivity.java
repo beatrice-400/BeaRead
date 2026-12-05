@@ -1,210 +1,199 @@
 package org.beatrice.pdfreader;
 
-import android.app.Activity;
-import android.content.Intent;
-import android.content.pm.ActivityInfo;
+import android.app.*;
+import android.content.*;
 import android.content.res.Configuration;
+import android.content.pm.ActivityInfo;
 import android.database.Cursor;
-import android.graphics.Color;
+import android.graphics.*;
 import android.net.Uri;
-import android.os.Build;
-import android.os.Bundle;
+import android.os.*;
 import android.provider.OpenableColumns;
-import android.util.Base64;
-import android.view.WindowInsets;
-import android.webkit.*;
-import android.widget.FrameLayout;
-import android.widget.ProgressBar;
-import android.widget.Toast;
+import android.text.TextUtils;
+import android.view.*;
+import android.view.inputmethod.InputMethodManager;
+import android.widget.*;
+import io.legere.pdfiumandroid.*;
+import io.legere.pdfiumandroid.api.Size;
 import java.io.*;
-import java.util.Collections;
-import java.util.UUID;
-import java.util.concurrent.Executors;
+import java.util.*;
 import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 
-public final class ReaderActivity extends Activity {
-    private static final String HOST = "reader.invalid";
-    private static final String ORIGIN = "https://" + HOST;
-    private static final int PICK = 42;
-    private final ExecutorService worker = Executors.newSingleThreadExecutor();
-    private WebView view;
+public final class ReaderActivity extends Activity implements TileReader.Host {
+    private static final int OPEN=42, BG=0xff161e2d, FG=0xffe5edf8;
+    private final ExecutorService io=Executors.newSingleThreadExecutor();
+    private final Handler ui=new Handler(Looper.getMainLooper());
+    private HandlerThread renderThread;
+    private Handler work;
+    private TileReader view;
+    private LinearLayout root, toolbar, findbar;
+    private TextView name, pages, status, result;
+    private Button find, settings;
     private ProgressBar progress;
-    private File papers;
-    private volatile String current;
-    private volatile String title;
-    private boolean loading;
+    private EditText query;
+    private File last;
+    private volatile int session, searchToken, selectionToken;
+    private volatile boolean closed;
+    private PdfiumCore core;
+    private PdfDocument doc; // worker thread only
+    private String title="";
+    private boolean opening;
+    private final ArrayList<TileReader.Mark> hits=new ArrayList<>();
+    private int hitIndex=-1;
+    private boolean preferHeight;
+    private int loggedLevel;
 
-    @Override public void onCreate(Bundle saved) {
+    @Override public void onCreate(Bundle saved){
         super.onCreate(saved);
-        getWindow().setStatusBarColor(Color.rgb(22, 30, 45));
-        getWindow().setNavigationBarColor(Color.rgb(22, 30, 45));
-        papers = new File(getFilesDir(), "papers");
-        papers.mkdirs();
-        current = getPreferences(0).getString("document", null);
-        title = getPreferences(0).getString("title", "");
-        if (current != null && !new File(papers, current).isFile()) current = null;
-        view = new WebView(this);
-        view.setBackgroundColor(Color.rgb(22, 30, 45));
-        view.getSettings().setJavaScriptEnabled(true);
-        view.getSettings().setDomStorageEnabled(true);
-        view.getSettings().setAllowFileAccess(false);
-        view.getSettings().setAllowContentAccess(false);
-        view.getSettings().setSupportZoom(false);
-        view.addJavascriptInterface(new DocumentSource(), "ReaderDocument");
-        view.setWebViewClient(new WebViewClient() {
-            @Override public WebResourceResponse shouldInterceptRequest(WebView v, WebResourceRequest r) { return serve(r); }
-            @Override public boolean shouldOverrideUrlLoading(WebView v, WebResourceRequest r) {
-                Uri u = r.getUrl();
-                if (r.isForMainFrame() && isLocal(u)) action(u.getPath());
-                return true;
-            }
-            @Override public boolean shouldOverrideUrlLoading(WebView v, String url) {
-                Uri u = Uri.parse(url);
-                if (isLocal(u)) action(u.getPath());
-                return true;
-            }
-        });
-        FrameLayout root = new FrameLayout(this);
-        root.setBackgroundColor(Color.rgb(22, 30, 45));
-        root.addView(view, new FrameLayout.LayoutParams(-1, -1));
-        progress = new ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal);
-        progress.setIndeterminate(true);
-        progress.setContentDescription("Открываю PDF");
-        progress.setVisibility(android.view.View.GONE);
-        root.addView(progress, new FrameLayout.LayoutParams(-1, Math.max(3, Math.round(3 * getResources().getDisplayMetrics().density))));
-        if (Build.VERSION.SDK_INT >= 35) {
+        renderThread=new HandlerThread("PDF engine",android.os.Process.THREAD_PRIORITY_BACKGROUND);
+        renderThread.start();work=new Handler(renderThread.getLooper());
+        last=new File(getFilesDir(),"document.pdf");
+        getWindow().setStatusBarColor(BG);getWindow().setNavigationBarColor(BG);
+        root=new LinearLayout(this);root.setOrientation(LinearLayout.VERTICAL);root.setBackgroundColor(BG);
+        toolbar=row(); button(toolbar,"Открыть","Открыть PDF",v->pick());
+        name=label("PDF Reader",16);name.setSingleLine(true);name.setEllipsize(TextUtils.TruncateAt.END);
+        toolbar.addView(name,new LinearLayout.LayoutParams(0,-2,1));
+        pages=label("",15);pages.setPadding(dp(6),0,dp(6),0);toolbar.addView(pages);pages.setOnClickListener(v->jumpDialog());
+        find=button(toolbar,"⌕","Поиск по тексту",v->toggleFind());find.setTextSize(27);find.setEnabled(false);
+        settings=button(toolbar,"⋮","Масштаб и поворот",this::menu);settings.setTextSize(25);
+        buildSearch();
+        FrameLayout body=new FrameLayout(this);root.addView(body,new LinearLayout.LayoutParams(-1,0,1));
+        view=new TileReader(this,this);body.addView(view,new FrameLayout.LayoutParams(-1,-1));
+        status=label("Открой PDF, чтобы начать чтение",16);status.setGravity(Gravity.CENTER);status.setPadding(dp(24),0,dp(24),0);
+        body.addView(status,new FrameLayout.LayoutParams(-1,-1));
+        progress=new ProgressBar(this);FrameLayout.LayoutParams progressParams=new FrameLayout.LayoutParams(dp(30),dp(30),Gravity.CENTER);progressParams.topMargin=dp(96);body.addView(progress,progressParams);progress.setVisibility(View.GONE);
+        if(Build.VERSION.SDK_INT>=35){
             getWindow().setDecorFitsSystemWindows(false);
-            root.setOnApplyWindowInsetsListener((v, insets) -> {
-                android.graphics.Insets safe = insets.getInsets(WindowInsets.Type.systemBars() | WindowInsets.Type.displayCutout() | WindowInsets.Type.ime());
-                v.setPadding(safe.left, safe.top, safe.right, safe.bottom);
-                return WindowInsets.CONSUMED;
-            });
+            root.setOnApplyWindowInsetsListener((v,insets)->{Insets safe=insets.getInsets(WindowInsets.Type.systemBars()|WindowInsets.Type.displayCutout()|WindowInsets.Type.ime());v.setPadding(safe.left,safe.top,safe.right,safe.bottom);return WindowInsets.CONSUMED;});
         }
         setContentView(root);
-        showDocument();
-        if (saved == null && getIntent().getData() != null) importDocument(getIntent().getData());
+        Uri data=getIntent().getData();
+        if(saved==null&&data!=null) importFile(data);
+        else if(last.isFile())open(last,getPreferences(0).getString("name","Документ.pdf"),getPreferences(0).getInt("page",0),null,false);
     }
-
-    @Override protected void onNewIntent(Intent i) {
-        super.onNewIntent(i);
-        if (i.getData() != null) importDocument(i.getData());
+    private int dp(float n){return Math.round(n*getResources().getDisplayMetrics().density);}
+    private LinearLayout row(){LinearLayout l=new LinearLayout(this);l.setGravity(Gravity.CENTER_VERTICAL);root.addView(l,new LinearLayout.LayoutParams(-1,-2));return l;}
+    private TextView label(String s,int size){TextView t=new TextView(this);t.setText(s);t.setTextSize(size);t.setTextColor(FG);return t;}
+    private Button button(LinearLayout parent,String text,String description,View.OnClickListener click){
+        Button b=new Button(this,null,android.R.attr.borderlessButtonStyle);b.setAllCaps(false);b.setText(text);b.setTextColor(FG);b.setTextSize(15);b.setMinWidth(dp(44));b.setMinimumWidth(dp(44));b.setPadding(dp(9),0,dp(9),0);b.setContentDescription(description);b.setOnClickListener(click);parent.addView(b,new LinearLayout.LayoutParams(-2,dp(52)));return b;
     }
-
-    private void showDocument() {
-        view.loadUrl(ORIGIN + "/web/viewer.html" + (current == null ? "" : "?document=" + current));
+    private void buildSearch(){
+        findbar=row();findbar.setVisibility(View.GONE);query=new EditText(this);query.setSingleLine();query.setTextColor(FG);query.setHintTextColor(0xffa9b8cc);query.setHint("Найти в документе");query.setTextSize(15);query.setImeOptions(android.view.inputmethod.EditorInfo.IME_ACTION_SEARCH);findbar.addView(query,new LinearLayout.LayoutParams(0,-2,1));
+        result=label("",13);findbar.addView(result);
+        button(findbar,"‹","Предыдущее совпадение",v->moveHit(-1));button(findbar,"›","Следующее совпадение",v->moveHit(1));button(findbar,"×","Закрыть поиск",v->hideFind());
+        query.setOnEditorActionListener((v,id,e)->{if(hitIndex>=0)moveHit(1);else beginSearch();hideKeyboard();return true;});
+        query.addTextChangedListener(new android.text.TextWatcher(){public void beforeTextChanged(CharSequence s,int start,int count,int after){}public void onTextChanged(CharSequence s,int start,int before,int count){++searchToken;ui.removeCallbacks(searchLater);ui.postDelayed(searchLater,250);}public void afterTextChanged(android.text.Editable e){}});
     }
-
-    private void action(String path) {
-        if ("/action/open".equals(path)) {
-            if (loading) return;
-            Intent i = new Intent(Intent.ACTION_OPEN_DOCUMENT).setType("application/pdf").addCategory(Intent.CATEGORY_OPENABLE);
-            startActivityForResult(i, PICK);
-        } else if ("/action/orientation".equals(path)) {
-            boolean landscape = getResources().getConfiguration().orientation == Configuration.ORIENTATION_LANDSCAPE;
-            setRequestedOrientation(landscape ? ActivityInfo.SCREEN_ORIENTATION_SENSOR_PORTRAIT : ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE);
-        }
-    }
-
-    @Override protected void onActivityResult(int request, int result, Intent data) {
-        super.onActivityResult(request, result, data);
-        if (request == PICK && result == RESULT_OK && data != null && data.getData() != null) importDocument(data.getData());
-    }
-
-    private void importDocument(Uri uri) {
-        if (!"content".equals(uri.getScheme()) || loading) return;
-        loading = true;
-        progress.setVisibility(android.view.View.VISIBLE);
-        final String name = UUID.randomUUID().toString() + ".pdf";
-        worker.execute(() -> {
-            File file = new File(papers, name);
-            final String displayName = displayName(uri);
-            boolean ok = false;
-            try (InputStream in = getContentResolver().openInputStream(uri); OutputStream out = new FileOutputStream(file)) {
-                if (in == null) throw new IOException();
-                byte[] buffer = new byte[65536];
-                for (int n; (n = in.read(buffer)) != -1;) out.write(buffer, 0, n);
-                ok = file.length() > 0;
-            } catch (Exception e) { ok = false; }
-            final boolean success = ok;
-            if (!success) file.delete();
-            runOnUiThread(() -> {
-                loading = false;
-                if (isDestroyed() || isFinishing()) { file.delete(); return; }
-                progress.setVisibility(android.view.View.GONE);
-                if (!success) { Toast.makeText(this, "Не удалось открыть PDF", Toast.LENGTH_LONG).show(); return; }
-                String previous = current;
-                title = displayName;
-                current = name;
-                getPreferences(0).edit().putString("document", name).putString("title", title).apply();
-                showDocument();
-                if (previous != null) new File(papers, previous).delete();
-            });
+    private final Runnable searchLater=this::beginSearch;
+    private void toggleFind(){if(findbar.getVisibility()==View.VISIBLE){hideFind();return;}findbar.setVisibility(View.VISIBLE);query.requestFocus();query.post(()->((InputMethodManager)getSystemService(INPUT_METHOD_SERVICE)).showSoftInput(query,InputMethodManager.SHOW_IMPLICIT));}
+    private void hideKeyboard(){((InputMethodManager)getSystemService(INPUT_METHOD_SERVICE)).hideSoftInputFromWindow(query.getWindowToken(),0);}
+    private void hideFind(){hideKeyboard();findbar.setVisibility(View.GONE);query.setText("");ui.removeCallbacks(searchLater);searchToken++;hits.clear();hitIndex=-1;view.highlight(Collections.emptyList(),null);}
+    private void menu(View anchor){PopupMenu m=new PopupMenu(this,anchor);m.getMenu().add("По ширине").setOnMenuItemClickListener(i->{preferHeight=false;view.fit(false,view.pageNow());return true;});m.getMenu().add("По высоте").setOnMenuItemClickListener(i->{preferHeight=true;view.fit(true,view.pageNow());return true;});m.getMenu().add("Повернуть экран").setOnMenuItemClickListener(i->{boolean landscape=getResources().getConfiguration().orientation==Configuration.ORIENTATION_LANDSCAPE;setRequestedOrientation(landscape?ActivityInfo.SCREEN_ORIENTATION_SENSOR_PORTRAIT:ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE);return true;});m.show();}
+    private void jumpDialog(){if(view.count()==0)return;EditText n=new EditText(this);n.setInputType(android.text.InputType.TYPE_CLASS_NUMBER);n.setHint("1–"+view.count());new AlertDialog.Builder(this).setTitle("Номер страницы").setView(n).setNegativeButton("Отмена",null).setPositiveButton("Перейти",(d,w)->{try{int p=Integer.parseInt(n.getText().toString());if(p>=1&&p<=view.count())view.jump(p-1);}catch(NumberFormatException ignored){}}).show();}
+    private void pick(){if(!opening)startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT).setType("application/pdf").addCategory(Intent.CATEGORY_OPENABLE),OPEN);}
+    @Override protected void onActivityResult(int request,int result,Intent data){super.onActivityResult(request,result,data);if(request==OPEN&&result==RESULT_OK&&data!=null&&data.getData()!=null)importFile(data.getData());}
+    @Override protected void onNewIntent(Intent i){super.onNewIntent(i);if(i.getData()!=null)importFile(i.getData());}
+    private String displayName(Uri u){try(Cursor cursor=getContentResolver().query(u,new String[]{OpenableColumns.DISPLAY_NAME},null,null,null)){if(cursor!=null&&cursor.moveToFirst()&&cursor.getString(0)!=null)return cursor.getString(0);}catch(RuntimeException ignored){}return "Документ.pdf";}
+    private void importFile(Uri uri){
+        if(opening||!"content".equals(uri.getScheme()))return;
+        opening=true;busy(true);
+        io.execute(()->{
+            File temp=null;String filename=displayName(uri);
+            try{temp=File.createTempFile("import-",".pdf",getFilesDir());try(InputStream in=getContentResolver().openInputStream(uri);OutputStream out=new FileOutputStream(temp)){
+                if(in==null)throw new IOException();byte[] buffer=new byte[65536];for(int n;(n=in.read(buffer))!=-1;)out.write(buffer,0,n);
+            } final File f=temp; ui.post(()->{if(closed)f.delete();else open(f,filename,0,null,true);});}
+            catch(Exception e){if(temp!=null)temp.delete();ui.post(()->error("Не удалось прочитать файл"));}
         });
     }
-
-    private String displayName(Uri uri) {
-        try (Cursor cursor = getContentResolver().query(uri, new String[]{OpenableColumns.DISPLAY_NAME}, null, null, null)) {
-            if (cursor != null && cursor.moveToFirst()) {
-                String name = cursor.getString(0);
-                if (name != null && !name.trim().isEmpty()) return name.substring(0, Math.min(200, name.length()));
-            }
-        } catch (RuntimeException ignored) { }
-        return "Документ.pdf";
+    private void busy(boolean on){progress.setVisibility(on?View.VISIBLE:View.GONE);if(on&&view.count()==0){status.setText("Открываю PDF…");status.setVisibility(View.VISIBLE);}}
+    private void error(String message){if(closed)return;opening=false;busy(false);if(view.count()==0){status.setText(message);status.setVisibility(View.VISIBLE);}else Toast.makeText(this,message,Toast.LENGTH_LONG).show();}
+    private void open(File file,String filename,int page,String password,boolean fresh){
+        opening=true;busy(true);
+        work.post(()->{
+            PdfDocument next=null;ParcelFileDescriptor fd=null;
+            try{
+                if(closed)return;
+                if(core==null)core=new PdfiumCore();
+                fd=ParcelFileDescriptor.open(file,ParcelFileDescriptor.MODE_READ_ONLY);
+                next=core.newDocument(fd,password);fd=null;
+                int count=next.getPageCount();if(count<1||count>200000)throw new IOException("Invalid page count");
+                int start=Math.max(0,Math.min(count-1,page));Size first=next.getPageSize(start,72);
+                float[] w=new float[count],h=new float[count];
+                Arrays.fill(w,Math.max(1,first.getWidth()));Arrays.fill(h,Math.max(1,first.getHeight()));
+                for(int k=Math.max(0,start-2);k<Math.min(count,start+5);k++){Size s=next.getPageSize(k,72);w[k]=Math.max(1,s.getWidth());h[k]=Math.max(1,s.getHeight());}
+                if(fresh)android.system.Os.rename(file.getAbsolutePath(),last.getAbsolutePath());
+                int active=++session; searchToken++;selectionToken++;
+                if(doc!=null)doc.close();doc=next;next=null;
+                ui.post(()->{if(closed||active!=session)return;opening=false;busy(false);status.setVisibility(View.GONE);title=filename;name.setText(title);find.setEnabled(true);hideFind();view.document(w,h,start);getPreferences(0).edit().putString("name",title).putInt("page",start).apply();});
+                loadDimensions(active,0,count);
+            }catch(Exception | LinkageError e){
+                android.util.Log.e("NativeReader","Open failed",e);
+                boolean pw=e.getClass().getSimpleName().toLowerCase(Locale.ROOT).contains("password");
+                if(pw)ui.post(()->password(file,filename,page,fresh));else{if(fresh)file.delete();ui.post(()->error("Не удалось открыть PDF"));}
+            }finally{if(next!=null)next.close();if(fd!=null)try{fd.close();}catch(IOException ignored){}}
+        });
     }
-
-    private boolean isLocal(Uri uri) { return "https".equals(uri.getScheme()) && HOST.equals(uri.getHost()) && uri.getPort() == -1; }
-
-    private WebResourceResponse serve(WebResourceRequest request) {
-        Uri url = request.getUrl();
-        String path = url.getPath();
-        if (!isLocal(url) || path == null || path.contains("..") || !"GET".equals(request.getMethod())) return missing();
-        try {
-
-            if (path.startsWith("/web/") || path.startsWith("/build/")) {
-                String ext = path.substring(path.lastIndexOf('.') + 1);
-                String type;
-                switch (ext) {
-                    case "html": type = "text/html"; break;
-                    case "mjs": case "js": type = "text/javascript"; break;
-                    case "css": type = "text/css"; break;
-                    case "svg": type = "image/svg+xml"; break;
-                    case "wasm": type = "application/wasm"; break;
-                    case "json": type = "application/json"; break;
-                    case "ftl": type = "text/plain"; break;
-                    default: type = "application/octet-stream";
-                }
-                return new WebResourceResponse(type, type.startsWith("text/") ? "UTF-8" : null,
-                    getAssets().open("pdfjs" + path, android.content.res.AssetManager.ACCESS_STREAMING));
-            }
-        } catch (IOException | IllegalArgumentException ignored) { }
-        return missing();
+    private void password(File f,String title,int page,boolean fresh){if(closed){if(fresh)f.delete();return;}busy(false);EditText p=new EditText(this);p.setInputType(129);Runnable cancel=()->{if(fresh)f.delete();error("Для PDF нужен пароль");};new AlertDialog.Builder(this).setTitle("Пароль PDF").setView(p).setNegativeButton("Отмена",(d,w)->cancel.run()).setOnCancelListener(d->cancel.run()).setPositiveButton("Открыть",(d,w)->open(f,title,page,p.getText().toString(),fresh)).show();}
+    private void loadDimensions(int active,int start,int count){
+        if(active!=session||doc==null||start>=count||closed)return;
+        work.postDelayed(()->{if(active!=session||closed)return;int n=Math.min(24,count-start);float[] w=new float[n],h=new float[n];
+            try{for(int i=0;i<n;i++){Size s=doc.getPageSize(start+i,72);w[i]=Math.max(1,s.getWidth());h[i]=Math.max(1,s.getHeight());}}
+            catch(RuntimeException e){return;}
+            ui.post(()->{if(active==session&&!closed)view.dimensions(start,w,h);});loadDimensions(active,start+n,count);
+        },25);
     }
-
-    private static WebResourceResponse missing() {
-        return new WebResourceResponse("text/plain", "UTF-8", 404, "Not Found", Collections.emptyMap(), new ByteArrayInputStream(new byte[0]));
+    @Override public void render(TileReader.Request r){
+        int active=session;work.postAtFrontOfQueue(()->{
+            if(active!=session||doc==null||closed)return;Bitmap bitmap=null;
+            try(PdfPage p=doc.openPage(r.page)){
+                bitmap=Bitmap.createBitmap(r.w,r.h,Bitmap.Config.ARGB_8888);bitmap.eraseColor(Color.WHITE);
+                p.renderPageBitmap(bitmap,-r.x,-r.y,r.fullW,r.fullH,true,false,Color.WHITE,Color.WHITE);
+                if(r.level>loggedLevel&&(getApplicationInfo().flags&android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE)!=0){loggedLevel=r.level;android.util.Log.i("NativeReader","Sharp tile level="+r.level);}
+            }catch(RuntimeException | OutOfMemoryError e){android.util.Log.e("NativeReader","Tile failed",e);if(bitmap!=null)bitmap.recycle();bitmap=null;}
+            Bitmap rendered=bitmap;ui.post(()->{if(active==session&&!closed)view.rendered(r,rendered);else if(rendered!=null)rendered.recycle();});
+        });
     }
-
-    // Only the currently imported document is exposed to the bundled viewer.
-    public final class DocumentSource {
-        private File activeFile(String id) {
-            return id != null && id.equals(current) && id.matches("[a-f0-9-]{36}\\.pdf") ? new File(papers, id) : null;
-        }
-        @JavascriptInterface public long size(String id) {
-            File file = activeFile(id);
-            return file == null ? 0 : file.length();
-        }
-        @JavascriptInterface public String title(String id) { return activeFile(id) == null ? "" : title; }
-        @JavascriptInterface public String read(String id, long start, int count) {
-            File file = activeFile(id);
-            if (file == null || start < 0 || count <= 0 || count > 262144 || start > file.length() - count) return "";
-            try (RandomAccessFile in = new RandomAccessFile(file, "r")) {
-                byte[] data = new byte[count];
-                in.seek(start);
-                in.readFully(data);
-                return Base64.encodeToString(data, Base64.NO_WRAP);
-            } catch (IOException err) { return ""; }
-        }
+    @Override public void pageChanged(int page){pages.setText((page+1)+" / "+view.count());pages.setContentDescription("Страница "+(page+1)+" из "+view.count());getPreferences(0).edit().putInt("page",page).apply();}
+    private void beginSearch(){
+        int token=++searchToken,active=session;
+        String q=query.getText().toString().trim();hits.clear();hitIndex=-1;view.highlight(Collections.emptyList(),null);result.setText(q.isEmpty()?"":"…");
+        if(!q.isEmpty()&&view.count()>0&&findbar.getVisibility()==View.VISIBLE)searchPage(active,token,0,view.count(),q);
     }
-
-    @Override protected void onDestroy() { worker.shutdown(); view.destroy(); super.onDestroy(); }
+    private void searchPage(int active,int token,int num,int count,String q){
+        work.post(()->{
+            if(token!=searchToken||active!=session||closed||doc==null)return;
+            ArrayList<TileReader.Mark> found=new ArrayList<>();
+            try(PdfPage p=doc.openPage(num);PdfTextPage text=p.openTextPage();FindResult m=text.findStart(q,Collections.emptySet(),0)){
+                for(int k=0;k<200&&m.findNext();k++){int a=m.getSchResultIndex(),b=a+m.getSchCount();found.add(mark(num,p,text,a,b,null));}
+            }catch(RuntimeException ignored){}
+            ui.post(()->{if(token!=searchToken||active!=session||closed)return;hits.addAll(found);if(hitIndex<0&&!hits.isEmpty())moveHit(1);else { updateHitCount(num+1<count);if(hitIndex>=0)view.updateMatches(new ArrayList<>(hits)); }});
+            if(num+1<count)searchPage(active,token,num+1,count,q);
+        });
+    }
+    private void updateHitCount(boolean scanning){result.setText(hits.isEmpty()?(scanning?"…":"0"):(hitIndex+1)+" / "+hits.size());}
+    private void moveHit(int d){if(hits.isEmpty())return;hitIndex=(hitIndex+d+hits.size())%hits.size();updateHitCount(false);view.highlight(new ArrayList<>(hits),hits.get(hitIndex));}
+    private TileReader.Mark mark(int page,PdfPage p,PdfTextPage t,int a,int b,String string){
+        int rw=p.getPageWidthPoint()*4,rh=p.getPageHeightPoint()*4;ArrayList<RectF> rects=new ArrayList<>();int n=t.textPageCountRects(a,b-a);
+        for(int j=0;j<n;j++){
+            RectF orig=t.textPageGetRect(j);if(orig==null)continue;
+            Rect dev=p.mapRectToDevice(0,0,rw,rh,0,orig);dev.sort();rects.add(new RectF(dev.left/4f,dev.top/4f,dev.right/4f,dev.bottom/4f));
+        }return new TileReader.Mark(page,a,b,string,rects);
+    }
+    @Override public void select(int page,float x,float y,boolean extend){
+        TileReader.Mark old=view.selection();if(extend&&(old==null||old.page!=page))return;
+        int token=++selectionToken,active=session;work.post(()->{
+            if(token!=selectionToken||active!=session||closed||doc==null)return;
+            try(PdfPage p=doc.openPage(page);PdfTextPage t=p.openTextPage()){
+                PointF pos=p.mapDeviceCoordsToPage(0,0,p.getPageWidthPoint()*4,p.getPageHeightPoint()*4,0,Math.round(x*4),Math.round(y*4));
+                int i=t.textPageGetCharIndexAtPos(pos.x,pos.y,8,8),n=t.textPageCountChars();if(i<0||i>=n)return;
+                int a=extend?Math.min(old.from,i):i,b=i+1;
+                if(!extend){while(a>0&&Character.isLetterOrDigit(t.textPageGetUnicode(a-1)))a--;while(b<n&&Character.isLetterOrDigit(t.textPageGetUnicode(b)))b++;}
+                TileReader.Mark mark=mark(page,p,t,a,b,t.textPageGetText(a,b-a));
+                ui.post(()->{if(token==selectionToken&&active==session&&!closed)view.selected(mark);});
+            }catch(RuntimeException ignored){}
+        });
+    }
+    @Override public void copy(String s){((android.content.ClipboardManager)getSystemService(CLIPBOARD_SERVICE)).setPrimaryClip(ClipData.newPlainText(title,s));}
+    @Override protected void onDestroy(){closed=true;ui.removeCallbacksAndMessages(null);io.shutdown();work.post(()->{if(doc!=null){doc.close();doc=null;}renderThread.quitSafely();});super.onDestroy();}
 }
